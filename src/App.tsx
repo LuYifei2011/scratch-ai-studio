@@ -1,0 +1,13 @@
+import { ChatInterface } from './components/ChatInterface'
+import './App.css'
+
+function App() {
+  return (
+    <div className="app-container">
+      <h1>LLM Chat Studio</h1>
+      <ChatInterface />
+    </div>
+  )
+}
+
+export default App

@@ -112,6 +112,8 @@ export const ChatInterface: React.FC = () => {
 
     let fullContent = "";
     let fullThinking = "";
+    let hasThinking = false;
+    let thinkingFinished = false;
 
     for await (const chunk of stream) {
       const delta = chunk?.choices?.[0]?.delta ?? {};
@@ -120,8 +122,17 @@ export const ChatInterface: React.FC = () => {
         (delta as { reasoning?: unknown })?.reasoning,
       );
 
-      if (reasoningContent) fullThinking += reasoningContent;
+      if (reasoningContent) {
+        hasThinking = true;
+        fullThinking += reasoningContent;
+      }
       if (content) fullContent += content;
+
+      // 当思考停止、开始输出内容时，折叠思考
+      if (hasThinking && !thinkingFinished && content && !reasoningContent) {
+        thinkingFinished = true;
+        setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+      }
 
       if (reasoningContent || content) {
         setSessions((prev) =>
@@ -145,7 +156,10 @@ export const ChatInterface: React.FC = () => {
       }
     }
 
-    setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+    // 如果没有思考内容，则不需要折叠，流自然结束
+    if (!hasThinking) {
+      setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+    }
   };
 
   const scrollToBottom = (behavior: ScrollBehavior) => {

@@ -49,7 +49,10 @@
   padding: 10px 12px;
   background: #f8fafc;
   cursor: pointer;
-  transition: border-color 0.2s, background-color 0.2s, transform 0.1s;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s,
+    transform 0.1s;
 }
 
 .chat-list-item:hover:not(:disabled) {
@@ -166,11 +169,17 @@
   padding: 0;
 }
 
-.message h1, .message h2, .message h3, .message h4, .message h5, .message h6 {
+.message h1,
+.message h2,
+.message h3,
+.message h4,
+.message h5,
+.message h6 {
   margin: 0.3em 0;
 }
 
-.message ul, .message ol {
+.message ul,
+.message ol {
   margin: 0.3em 0;
   padding-left: 1.5em;
 }
@@ -300,7 +309,10 @@
   border-radius: 12px;
   cursor: pointer;
   font-weight: 600;
-  transition: background-color 0.2s, color 0.2s, border-color 0.2s;
+  transition:
+    background-color 0.2s,
+    color 0.2s,
+    border-color 0.2s;
 }
 
 .secondary-button:hover:not(:disabled) {
@@ -321,7 +333,9 @@
   border-radius: 12px;
   cursor: pointer;
   font-weight: 700;
-  transition: background-color 0.2s, transform 0.1s;
+  transition:
+    background-color 0.2s,
+    transform 0.1s;
 }
 
 .primary-button:hover:not(:disabled) {
@@ -348,7 +362,7 @@
   border-radius: 8px;
   margin: 10px 0;
   overflow: hidden; /* Ensure header stays inside rounded corners */
-  box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
   display: flex;
   flex-direction: column;
 }
@@ -393,11 +407,11 @@
 }
 
 .copy-btn:hover {
-  background-color: rgba(0,0,0,0.05);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .message.user .copy-btn:hover {
-  background-color: rgba(255,255,255,0.1);
+  background-color: rgba(255, 255, 255, 0.1);
 }
 
 .code-block-content {
@@ -421,7 +435,7 @@
   padding: 0;
   background: transparent;
   border: none;
-  font-family: Consolas, Monaco, 'Andale Mono', 'Ubuntu Mono', monospace;
+  font-family: Consolas, Monaco, "Andale Mono", "Ubuntu Mono", monospace;
   font-size: 0.9em;
   line-height: 1.5;
 }
@@ -459,11 +473,11 @@
 
 .tab-btn:hover {
   opacity: 1;
-  background-color: rgba(0,0,0,0.05);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .message.user .tab-btn:hover {
-  background-color: rgba(255,255,255,0.1);
+  background-color: rgba(255, 255, 255, 0.1);
 }
 
 .tab-btn.active {
@@ -639,7 +653,7 @@
     background-color: #252525;
     color: #e0e0e0;
   }
-  
+
   .tab-btn:hover {
     background-color: rgba(255, 255, 255, 0.1);
   }

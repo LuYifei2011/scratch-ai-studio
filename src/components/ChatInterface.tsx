@@ -1,12 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { OpenRouter } from '@openrouter/sdk';
-import { MarkdownRenderer } from './MarkdownRenderer';
-import { Copy, Edit2, RefreshCw, ChevronDown } from 'lucide-react';
-import './ChatInterface.css';
+import React, { useEffect, useRef, useState } from "react";
+import { OpenRouter } from "@openrouter/sdk";
+import { MarkdownRenderer } from "./MarkdownRenderer";
+import { Copy, Edit2, RefreshCw, ChevronDown } from "lucide-react";
+import "./ChatInterface.css";
 
 interface Message {
   id: string;
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   content: string;
   thinking?: string;
 }
@@ -19,17 +19,19 @@ interface ChatSession {
 }
 
 export const ChatInterface: React.FC = () => {
-  const STORAGE_KEY = 'chat_sessions_v1';
+  const STORAGE_KEY = "chat_sessions_v1";
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [inputValue, setInputValue] = useState('');
+  const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [model, setModel] = useState<string>('mistralai/devstral-2512:free');
+  const [model, setModel] = useState<string>("mistralai/devstral-2512:free");
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
-  const [editingContent, setEditingContent] = useState('');
+  const [editingContent, setEditingContent] = useState("");
   const [isInitialized, setIsInitialized] = useState(false);
-  const [thinkingExpanded, setThinkingExpanded] = useState<Record<string, boolean>>({});
+  const [thinkingExpanded, setThinkingExpanded] = useState<
+    Record<string, boolean>
+  >({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const prevMessagesLength = useRef(0);
@@ -45,67 +47,78 @@ export const ChatInterface: React.FC = () => {
   const messages = activeSession?.messages || [];
 
   const systemMessage = {
-    role: 'system' as const,
+    role: "system" as const,
     content:
-      '你是一个友好的编程助手，专门帮助用户学习Scratch编程。当用户要求提供Scratch脚本代码时，使用<scratchblocks></scratchblocks>标签（多行）或<sb></sb>标签（行内）来渲染Scratch块。代码使用用户的语言编写。'
+      "你是一个友好的编程助手，专门帮助用户学习Scratch编程。当用户要求提供Scratch脚本代码时，使用<scratchblocks></scratchblocks>标签（多行）或<sb></sb>标签（行内）来渲染Scratch块。代码使用用户的语言编写。",
   };
 
   const extractText = (value: unknown): string => {
-    if (!value) return '';
-    if (typeof value === 'string') return value;
+    if (!value) return "";
+    if (typeof value === "string") return value;
     if (Array.isArray(value)) {
       return value
         .map((item) => {
-          if (!item) return '';
-          if (typeof item === 'string') return item;
-          if (typeof item === 'object') {
-            const maybeText = (item as { text?: string; content?: string }).text ?? (item as { text?: string; content?: string }).content;
-            return typeof maybeText === 'string' ? maybeText : '';
+          if (!item) return "";
+          if (typeof item === "string") return item;
+          if (typeof item === "object") {
+            const maybeText =
+              (item as { text?: string; content?: string }).text ??
+              (item as { text?: string; content?: string }).content;
+            return typeof maybeText === "string" ? maybeText : "";
           }
-          return '';
+          return "";
         })
-        .join('');
+        .join("");
     }
-    if (typeof value === 'object') {
-      const maybeText = (value as { text?: string; content?: string }).text ?? (value as { text?: string; content?: string }).content;
-      if (typeof maybeText === 'string') return maybeText;
+    if (typeof value === "object") {
+      const maybeText =
+        (value as { text?: string; content?: string }).text ??
+        (value as { text?: string; content?: string }).content;
+      if (typeof maybeText === "string") return maybeText;
     }
-    return '';
+    return "";
   };
 
-  const isReasoningModel = (modelId: string) => /deepseek/i.test(modelId) && /r1/i.test(modelId);
+  const isReasoningModel = (modelId: string) =>
+    /deepseek/i.test(modelId) && /r1/i.test(modelId);
 
-  const buildChatBody = (history: Array<{ role: 'user' | 'assistant'; content: string }>) => ({
+  const buildChatBody = (
+    history: Array<{ role: "user" | "assistant"; content: string }>,
+  ) => ({
     model,
     stream: true as const,
     messages: [systemMessage, ...history],
-    ...(isReasoningModel(model) ? { reasoning: { effort: 'medium' as const } } : {})
+    ...(isReasoningModel(model)
+      ? { reasoning: { effort: "medium" as const } }
+      : {}),
   });
 
   const createClient = (apiKey: string) =>
     new OpenRouter({
       apiKey,
-      serverURL: 'https://openrouter.ai/api/v1',
+      serverURL: "https://openrouter.ai/api/v1",
       httpReferer: window.location.origin,
-      xTitle: 'Scratch AI Studio'
+      xTitle: "Scratch AI Studio",
     });
 
   const streamCompletion = async (
     apiKey: string,
-    history: Array<{ role: 'user' | 'assistant'; content: string }>,
+    history: Array<{ role: "user" | "assistant"; content: string }>,
     sessionId: string,
-    aiResponseId: string
+    aiResponseId: string,
   ) => {
     const client = createClient(apiKey);
     const stream = await client.chat.send(buildChatBody(history));
 
-    let fullContent = '';
-    let fullThinking = '';
+    let fullContent = "";
+    let fullThinking = "";
 
     for await (const chunk of stream) {
       const delta = chunk?.choices?.[0]?.delta ?? {};
       const content = extractText((delta as { content?: unknown })?.content);
-      const reasoningContent = extractText((delta as { reasoning?: unknown })?.reasoning);
+      const reasoningContent = extractText(
+        (delta as { reasoning?: unknown })?.reasoning,
+      );
 
       if (reasoningContent) fullThinking += reasoningContent;
       if (content) fullContent += content;
@@ -121,13 +134,13 @@ export const ChatInterface: React.FC = () => {
                       ? {
                           ...msg,
                           content: fullContent,
-                          thinking: fullThinking || undefined
+                          thinking: fullThinking || undefined,
                         }
-                      : msg
-                  )
+                      : msg,
+                  ),
                 }
-              : s
-          )
+              : s,
+          ),
         );
       }
     }
@@ -148,7 +161,7 @@ export const ChatInterface: React.FC = () => {
       // 如果正在加载中，或者用户已经在底部附近，则自动滚动
       // 这里简单处理：只要高度变化且正在生成内容，就强制滚动到底部
       if (isLoading) {
-        scrollToBottom('auto');
+        scrollToBottom("auto");
       }
     });
 
@@ -159,7 +172,7 @@ export const ChatInterface: React.FC = () => {
   useEffect(() => {
     // 新消息使用平滑滚动
     if (messages.length > prevMessagesLength.current) {
-      scrollToBottom('smooth');
+      scrollToBottom("smooth");
     }
     prevMessagesLength.current = messages.length;
   }, [messages]);
@@ -173,7 +186,7 @@ export const ChatInterface: React.FC = () => {
         if (Array.isArray(parsed?.sessions) && parsed.sessions.length > 0) {
           setSessions(parsed.sessions);
           setActiveSessionId(parsed.activeSessionId || parsed.sessions[0].id);
-          if (typeof parsed.model === 'string') {
+          if (typeof parsed.model === "string") {
             setModel(parsed.model);
           }
           setIsInitialized(true);
@@ -186,7 +199,7 @@ export const ChatInterface: React.FC = () => {
       setActiveSessionId(initial.id);
       setIsInitialized(true);
     } catch (err) {
-      console.error('Failed to load chat history:', err);
+      console.error("Failed to load chat history:", err);
       setIsInitialized(true);
     }
   }, []);
@@ -194,14 +207,14 @@ export const ChatInterface: React.FC = () => {
   useEffect(() => {
     // 持久化对话历史（仅在初始化完成后）
     if (!isInitialized) return;
-    
+
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ sessions, activeSessionId, model })
+        JSON.stringify({ sessions, activeSessionId, model }),
       );
     } catch (err) {
-      console.error('Failed to save chat history:', err);
+      console.error("Failed to save chat history:", err);
     }
   }, [sessions, activeSessionId, model, isInitialized]);
 
@@ -210,12 +223,12 @@ export const ChatInterface: React.FC = () => {
     const newSession = createEmptySession(nextIndex);
     setSessions((prev) => [...prev, newSession]);
     setActiveSessionId(newSession.id);
-    setInputValue('');
+    setInputValue("");
   };
 
   const handleSelectSession = (id: string) => {
     setActiveSessionId(id);
-    setInputValue('');
+    setInputValue("");
   };
 
   const handleDeleteSession = (id: string) => {
@@ -236,18 +249,18 @@ export const ChatInterface: React.FC = () => {
   const handleClearMessages = () => {
     if (!activeSessionId) return;
     setSessions((prev) =>
-      prev.map((s) =>
-        s.id === activeSessionId ? { ...s, messages: [] } : s
-      )
+      prev.map((s) => (s.id === activeSessionId ? { ...s, messages: [] } : s)),
     );
   };
 
   const handleRenameSession = () => {
     if (!activeSession) return;
-    const nextTitle = window.prompt('重命名对话', activeSession.title)?.trim();
+    const nextTitle = window.prompt("重命名对话", activeSession.title)?.trim();
     if (!nextTitle) return;
     setSessions((prev) =>
-      prev.map((s) => (s.id === activeSession.id ? { ...s, title: nextTitle } : s))
+      prev.map((s) =>
+        s.id === activeSession.id ? { ...s, title: nextTitle } : s,
+      ),
     );
   };
 
@@ -257,27 +270,27 @@ export const ChatInterface: React.FC = () => {
 
     const userMessage: Message = {
       id: Date.now().toString(),
-      role: 'user',
-      content: inputValue
+      role: "user",
+      content: inputValue,
     };
 
     setSessions((prev) =>
       prev.map((s) =>
         s.id === sessionId
           ? { ...s, messages: [...s.messages, userMessage] }
-          : s
-      )
+          : s,
+      ),
     );
-    setInputValue('');
+    setInputValue("");
     setIsLoading(true);
 
     // AI 响应的 ID（用于后续更新）
     const aiResponseId = (Date.now() + 1).toString();
     const aiResponse: Message = {
       id: aiResponseId,
-      role: 'assistant',
-      content: '',
-      thinking: ''
+      role: "assistant",
+      content: "",
+      thinking: "",
     };
 
     // 先添加空的 AI 消息
@@ -285,27 +298,32 @@ export const ChatInterface: React.FC = () => {
       prev.map((s) =>
         s.id === sessionId
           ? { ...s, messages: [...s.messages, aiResponse] }
-          : s
-      )
+          : s,
+      ),
     );
     setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: true }));
 
     // 调用 OpenRouter SDK（流式）
     try {
-      const apiKey = import.meta.env.VITE_OPENROUTER_API_KEY as string | undefined;
+      const apiKey = import.meta.env.VITE_OPENROUTER_API_KEY as
+        | string
+        | undefined;
       if (!apiKey) {
-        throw new Error('缺少 VITE_OPENROUTER_API_KEY，请在 .env 中配置');
+        throw new Error("缺少 VITE_OPENROUTER_API_KEY，请在 .env 中配置");
       }
 
       await streamCompletion(
         apiKey,
-        [...messages.map((m) => ({ role: m.role, content: m.content })), { role: 'user', content: userMessage.content }],
+        [
+          ...messages.map((m) => ({ role: m.role, content: m.content })),
+          { role: "user", content: userMessage.content },
+        ],
         sessionId,
-        aiResponseId
+        aiResponseId,
       );
     } catch (error) {
-      console.error('Error sending message:', error);
-      const errorMessage = `调用失败：${error instanceof Error ? error.message : '未知错误'}`;
+      console.error("Error sending message:", error);
+      const errorMessage = `调用失败：${error instanceof Error ? error.message : "未知错误"}`;
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId
@@ -314,11 +332,11 @@ export const ChatInterface: React.FC = () => {
                 messages: s.messages.map((msg) =>
                   msg.id === aiResponseId
                     ? { ...msg, content: errorMessage }
-                    : msg
-                )
+                    : msg,
+                ),
               }
-            : s
-        )
+            : s,
+        ),
       );
       setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
     } finally {
@@ -327,7 +345,7 @@ export const ChatInterface: React.FC = () => {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSendMessage();
     }
@@ -338,7 +356,7 @@ export const ChatInterface: React.FC = () => {
       await navigator.clipboard.writeText(content);
       // 可选：添加提示反馈
     } catch (err) {
-      console.error('复制失败:', err);
+      console.error("复制失败:", err);
     }
   };
 
@@ -349,14 +367,16 @@ export const ChatInterface: React.FC = () => {
 
   const handleCancelEdit = () => {
     setEditingMessageId(null);
-    setEditingContent('');
+    setEditingContent("");
   };
 
   const handleSaveEdit = async (messageId: string) => {
     if (!activeSession || !editingContent.trim()) return;
 
     const sessionId = activeSession.id;
-    const messageIndex = activeSession.messages.findIndex(m => m.id === messageId);
+    const messageIndex = activeSession.messages.findIndex(
+      (m) => m.id === messageId,
+    );
     if (messageIndex === -1) return;
 
     const message = activeSession.messages[messageIndex];
@@ -368,25 +388,27 @@ export const ChatInterface: React.FC = () => {
           ? {
               ...s,
               messages: s.messages.map((msg) =>
-                msg.id === messageId ? { ...msg, content: editingContent } : msg
-              )
+                msg.id === messageId
+                  ? { ...msg, content: editingContent }
+                  : msg,
+              ),
             }
-          : s
-      )
+          : s,
+      ),
     );
 
     setEditingMessageId(null);
-    setEditingContent('');
+    setEditingContent("");
 
     // 如果是用户消息，删除后续所有消息并重新生成
-    if (message.role === 'user') {
+    if (message.role === "user") {
       // 删除此消息之后的所有消息
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId
             ? { ...s, messages: s.messages.slice(0, messageIndex + 1) }
-            : s
-        )
+            : s,
+        ),
       );
 
       // 重新生成回复
@@ -398,29 +420,34 @@ export const ChatInterface: React.FC = () => {
     if (!activeSession || isLoading) return;
 
     const sessionId = activeSession.id;
-    const messageIndex = activeSession.messages.findIndex(m => m.id === messageId);
+    const messageIndex = activeSession.messages.findIndex(
+      (m) => m.id === messageId,
+    );
     if (messageIndex === -1) return;
 
     const message = activeSession.messages[messageIndex];
 
     // 只能对 assistant 消息重新生成
-    if (message.role !== 'assistant') return;
+    if (message.role !== "assistant") return;
 
     // 删除当前消息及之后的所有消息
     setSessions((prev) =>
       prev.map((s) =>
         s.id === sessionId
           ? { ...s, messages: s.messages.slice(0, messageIndex) }
-          : s
-      )
+          : s,
+      ),
     );
 
     // 从前一条用户消息重新生成
     await regenerateFromMessage(sessionId, messageIndex - 1);
   };
 
-  const regenerateFromMessage = async (sessionId: string, fromIndex: number) => {
-    const session = sessions.find(s => s.id === sessionId);
+  const regenerateFromMessage = async (
+    sessionId: string,
+    fromIndex: number,
+  ) => {
+    const session = sessions.find((s) => s.id === sessionId);
     if (!session) return;
 
     setIsLoading(true);
@@ -429,9 +456,9 @@ export const ChatInterface: React.FC = () => {
     const aiResponseId = (Date.now() + 1).toString();
     const aiResponse: Message = {
       id: aiResponseId,
-      role: 'assistant',
-      content: '',
-      thinking: ''
+      role: "assistant",
+      content: "",
+      thinking: "",
     };
 
     // 先添加空的 AI 消息
@@ -439,16 +466,18 @@ export const ChatInterface: React.FC = () => {
       prev.map((s) =>
         s.id === sessionId
           ? { ...s, messages: [...s.messages, aiResponse] }
-          : s
-      )
+          : s,
+      ),
     );
     setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: true }));
 
     // 调用 OpenRouter SDK（流式）
     try {
-      const apiKey = import.meta.env.VITE_OPENROUTER_API_KEY as string | undefined;
+      const apiKey = import.meta.env.VITE_OPENROUTER_API_KEY as
+        | string
+        | undefined;
       if (!apiKey) {
-        throw new Error('缺少 VITE_OPENROUTER_API_KEY，请在 .env 中配置');
+        throw new Error("缺少 VITE_OPENROUTER_API_KEY，请在 .env 中配置");
       }
 
       const messagesToSend = session.messages.slice(0, fromIndex + 1);
@@ -457,11 +486,11 @@ export const ChatInterface: React.FC = () => {
         apiKey,
         [...messagesToSend.map((m) => ({ role: m.role, content: m.content }))],
         sessionId,
-        aiResponseId
+        aiResponseId,
       );
     } catch (error) {
-      console.error('Error regenerating message:', error);
-      const errorMessage = `调用失败：${error instanceof Error ? error.message : '未知错误'}`;
+      console.error("Error regenerating message:", error);
+      const errorMessage = `调用失败：${error instanceof Error ? error.message : "未知错误"}`;
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId
@@ -470,11 +499,11 @@ export const ChatInterface: React.FC = () => {
                 messages: s.messages.map((msg) =>
                   msg.id === aiResponseId
                     ? { ...msg, content: errorMessage }
-                    : msg
-                )
+                    : msg,
+                ),
               }
-            : s
-        )
+            : s,
+        ),
       );
       setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
     } finally {
@@ -490,7 +519,11 @@ export const ChatInterface: React.FC = () => {
             <div className="sidebar-title">对话列表</div>
             <div className="sidebar-subtitle">本地保存，不会上传</div>
           </div>
-          <button className="primary-button" onClick={handleCreateSession} disabled={isLoading}>
+          <button
+            className="primary-button"
+            onClick={handleCreateSession}
+            disabled={isLoading}
+          >
             新建
           </button>
         </div>
@@ -498,22 +531,28 @@ export const ChatInterface: React.FC = () => {
           {sessions.map((session) => (
             <button
               key={session.id}
-              className={`chat-list-item ${session.id === activeSessionId ? 'active' : ''}`}
+              className={`chat-list-item ${session.id === activeSessionId ? "active" : ""}`}
               onClick={() => handleSelectSession(session.id)}
               disabled={isLoading && session.id !== activeSessionId}
             >
               <div className="chat-list-title">{session.title}</div>
-              <div className="chat-list-meta">消息 {session.messages.length}</div>
+              <div className="chat-list-meta">
+                消息 {session.messages.length}
+              </div>
             </button>
           ))}
-          {sessions.length === 0 && <div className="empty-hint">暂无对话，点击新建</div>}
+          {sessions.length === 0 && (
+            <div className="empty-hint">暂无对话，点击新建</div>
+          )}
         </div>
       </aside>
 
       <div className="chat-container">
         <div className="chat-toolbar">
           <div className="toolbar-left">
-            <span className="history-label">{activeSession?.title || '未选择对话'}</span>
+            <span className="history-label">
+              {activeSession?.title || "未选择对话"}
+            </span>
             <span className="history-count">消息 {messages.length}</span>
           </div>
           <div className="toolbar-actions">
@@ -533,7 +572,9 @@ export const ChatInterface: React.FC = () => {
             </button>
             <button
               className="secondary-button"
-              onClick={() => activeSession && handleDeleteSession(activeSession.id)}
+              onClick={() =>
+                activeSession && handleDeleteSession(activeSession.id)
+              }
               disabled={isLoading || !activeSession}
             >
               删除会话
@@ -571,7 +612,7 @@ export const ChatInterface: React.FC = () => {
                   </div>
                 ) : (
                   <>
-                    {msg.role === 'assistant' && msg.thinking && (
+                    {msg.role === "assistant" && msg.thinking && (
                       <div className="thinking-bubble">
                         <div className="thinking-header">
                           <div className="thinking-label">思考</div>
@@ -580,17 +621,25 @@ export const ChatInterface: React.FC = () => {
                             onClick={() =>
                               setThinkingExpanded((prev) => ({
                                 ...prev,
-                                [msg.id]: !(prev[msg.id] ?? false)
+                                [msg.id]: !(prev[msg.id] ?? false),
                               }))
                             }
                             aria-expanded={thinkingExpanded[msg.id] ?? false}
-                            title={(thinkingExpanded[msg.id] ?? false) ? '折叠思考' : '展开思考'}
+                            title={
+                              (thinkingExpanded[msg.id] ?? false)
+                                ? "折叠思考"
+                                : "展开思考"
+                            }
                           >
                             <ChevronDown
                               size={14}
-                              className={`thinking-toggle-icon ${thinkingExpanded[msg.id] ?? false ? '' : 'collapsed'}`}
+                              className={`thinking-toggle-icon ${(thinkingExpanded[msg.id] ?? false) ? "" : "collapsed"}`}
                             />
-                            <span>{(thinkingExpanded[msg.id] ?? false) ? '收起' : '展开'}</span>
+                            <span>
+                              {(thinkingExpanded[msg.id] ?? false)
+                                ? "收起"
+                                : "展开"}
+                            </span>
                           </button>
                         </div>
                         {(thinkingExpanded[msg.id] ?? false) && (
@@ -620,7 +669,7 @@ export const ChatInterface: React.FC = () => {
                       >
                         <Edit2 size={14} />
                       </button>
-                      {msg.role === 'assistant' && index > 0 && (
+                      {msg.role === "assistant" && index > 0 && (
                         <button
                           className="message-action-btn"
                           onClick={() => handleRegenerateMessage(msg.id)}
@@ -635,7 +684,9 @@ export const ChatInterface: React.FC = () => {
                 )}
               </div>
             ))}
-            {isLoading && <div className="loading-indicator">AI 正在思考...</div>}
+            {isLoading && (
+              <div className="loading-indicator">AI 正在思考...</div>
+            )}
           </div>
           <div ref={messagesEndRef} />
         </div>
@@ -644,11 +695,15 @@ export const ChatInterface: React.FC = () => {
             value={model}
             onChange={(e) => setModel(e.target.value)}
             className="chat-input"
-            style={{ maxWidth: '280px' }}
+            style={{ maxWidth: "280px" }}
             disabled={isLoading}
           >
-            <option value="mistralai/devstral-2512:free">Mistral: Devstral 2 2512 (free)</option>
-            <option value="tngtech/deepseek-r1t2-chimera:free">TNG: DeepSeek R1T2 Chimera (free)</option>
+            <option value="mistralai/devstral-2512:free">
+              Mistral: Devstral 2 2512 (free)
+            </option>
+            <option value="tngtech/deepseek-r1t2-chimera:free">
+              TNG: DeepSeek R1T2 Chimera (free)
+            </option>
           </select>
           <input
             type="text"
@@ -659,8 +714,8 @@ export const ChatInterface: React.FC = () => {
             placeholder="输入消息..."
             disabled={isLoading || !activeSession}
           />
-          <button 
-            className="send-button" 
+          <button
+            className="send-button"
             onClick={handleSendMessage}
             disabled={isLoading || !inputValue.trim() || !activeSession}
           >

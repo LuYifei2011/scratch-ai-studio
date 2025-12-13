@@ -1,5 +1,5 @@
-import { ChatInterface } from './components/ChatInterface'
-import './App.css'
+import { ChatInterface } from "./components/ChatInterface";
+import "./App.css";
 
 function App() {
   return (
@@ -7,7 +7,7 @@ function App() {
       <h1>LLM Chat Studio</h1>
       <ChatInterface />
     </div>
-  )
+  );
 }
 
-export default App
+export default App;

@@ -30,6 +30,7 @@ npm run preview
 
 - 模型在前端页面下拉选择，默认 `openrouter/auto`。
 - 前端通过 `fetch` 调用 OpenRouter 的 Chat Completions API。
+
 ## 安全与隐私
 
 - 请勿将密钥硬编码到代码库，使用环境变量即可。

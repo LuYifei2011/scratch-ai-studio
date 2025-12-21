@@ -148,6 +148,70 @@ const runLocalTool = (name: string, args: unknown) => {
   return JSON.stringify(raw, null, 2);
 };
 
+/**
+ * 将常见的 OpenRouter 错误转换为用户友好的提示
+ */
+const formatErrorMessage = (error: unknown): string => {
+  if (!(error instanceof Error)) {
+    return "发生了未知错误，请稍后重试";
+  }
+
+  const errorMessage = error.message.toLowerCase();
+
+  // 404 No endpoints found that support tool use
+  if (errorMessage.includes("no endpoints found that support tool use")) {
+    return "⚠️ 当前选择的模型不支持工具调用功能\n\n💡 建议：\n• 关闭\"智能体模式\"（Agent Mode）继续对话\n• 或者切换到支持工具调用的模型（如 Claude、GPT-4 等）";
+  }
+
+  // API Key 相关错误
+  if (errorMessage.includes("api key") || errorMessage.includes("unauthorized") || errorMessage.includes("401")) {
+    return "🔑 API Key 验证失败\n\n💡 建议：\n• 检查设置中的 API Key 是否正确\n• 确认 API Key 是否有效且未过期\n• 或在项目根目录的 .env 文件中添加：VITE_OPENROUTER_API_KEY=你的key";
+  }
+
+  // 配额/余额不足
+  if (errorMessage.includes("quota") || errorMessage.includes("insufficient") || errorMessage.includes("balance")) {
+    return "💳 账户配额不足\n\n💡 建议：\n• 检查 OpenRouter 账户余额\n• 考虑充值或切换到免费模型";
+  }
+
+  // 速率限制
+  if (errorMessage.includes("rate limit") || errorMessage.includes("too many requests") || errorMessage.includes("429")) {
+    return "⏱️ 请求过于频繁\n\n💡 建议：\n• 稍等片刻后再试\n• 降低请求频率";
+  }
+
+  // 网络连接错误
+  if (errorMessage.includes("network") || errorMessage.includes("fetch") || errorMessage.includes("timeout")) {
+    return "🌐 网络连接失败\n\n💡 建议：\n• 检查网络连接是否正常\n• 确认能否访问 OpenRouter 服务\n• 如果使用代理，请检查代理设置";
+  }
+
+  // 模型不存在或不可用
+  if (errorMessage.includes("model not found") || errorMessage.includes("model") && errorMessage.includes("not available")) {
+    return "🤖 模型不可用\n\n💡 建议：\n• 检查所选模型是否存在\n• 尝试切换到其他可用模型";
+  }
+
+  // 请求参数错误
+  if (errorMessage.includes("invalid") || errorMessage.includes("bad request") || errorMessage.includes("400")) {
+    return "⚙️ 请求参数有误\n\n💡 建议：\n• 检查设置中的参数配置\n• 尝试重置为默认设置";
+  }
+
+  // 内容过滤/安全策略
+  if (errorMessage.includes("content") && (errorMessage.includes("policy") || errorMessage.includes("filter"))) {
+    return "🛡️ 内容被安全策略拦截\n\n💡 建议：\n• 调整对话内容\n• 避免敏感话题";
+  }
+
+  // Token 超限
+  if (errorMessage.includes("token") && (errorMessage.includes("limit") || errorMessage.includes("exceed"))) {
+    return "📏 消息长度超出限制\n\n💡 建议：\n• 在设置中降低 Max Tokens 值\n• 缩短输入内容或清理历史消息";
+  }
+
+  // 服务不可用
+  if (errorMessage.includes("503") || errorMessage.includes("service unavailable")) {
+    return "🔧 服务暂时不可用\n\n💡 建议：\n• OpenRouter 服务可能正在维护\n• 请稍后重试";
+  }
+
+  // 默认错误，显示原始错误信息但添加提示
+  return `❌ 调用失败\n\n错误信息：${error.message}\n\n💡 建议：\n• 如果问题持续，请检查控制台获取详细信息\n• 访问 https://openrouter.ai/docs 查看文档`;
+};
+
 const getSystemMessage = (agentEnabled: boolean, customPrompt?: string): ChatCompletionMessageParam => {
   const basePrompt = customPrompt || BASE_SYSTEM_PROMPT;
   return {
@@ -837,7 +901,7 @@ export const ChatInterface: React.FC = () => {
       }
     } catch (error) {
       console.error("Error sending message:", error);
-      const errorMessage = `调用失败：${error instanceof Error ? error.message : "未知错误"}`;
+      const errorMessage = formatErrorMessage(error);
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId
@@ -1008,7 +1072,7 @@ export const ChatInterface: React.FC = () => {
       }
     } catch (error) {
       console.error("Error regenerating message:", error);
-      const errorMessage = `调用失败：${error instanceof Error ? error.message : "未知错误"}`;
+      const errorMessage = formatErrorMessage(error);
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId

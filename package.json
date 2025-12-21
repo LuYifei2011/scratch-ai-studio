@@ -18,7 +18,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
-    "scratchblocks": "https://github.com/LuYifei2011/scratchblocks/tree/release"
+    "scratchblocks-plus": "^1.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

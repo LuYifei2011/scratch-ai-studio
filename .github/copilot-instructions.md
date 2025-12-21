@@ -10,7 +10,7 @@
 # 关键文件与架构要点（请优先阅读）
 
 - `README.md`：包含 OpenRouter 的使用说明与环境变量设置样例（`VITE_OPENROUTER_API_KEY`）。
-- `package.json`：列出脚本与依赖（注意 `scratchblocks` 由 GitHub URL 引入）。
+- `package.json`：列出脚本与依赖。
 - `vite.config.ts`：Vite + React 插件配置（加载入口为 `src/main.tsx`）。
 - `src/main.tsx`、`src/App.tsx`：应用入口与顶层组件。
 - `src/components/ChatInterface.tsx`：核心聊天逻辑与数据流：

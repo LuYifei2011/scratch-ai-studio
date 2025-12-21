@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import scratchblocks from "scratchblocks";
-import sbLangs from "scratchblocks/locales/all";
+import scratchblocks from "scratchblocks-plus";
+import sbLangs from "scratchblocks-plus/locales/all";
 
 // 加载所有语言
 scratchblocks.loadLanguages(sbLangs);

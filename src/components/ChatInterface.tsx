@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import OpenAI from "openai";
+import { encode as toonEncode } from "@toon-format/toon";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { Copy, Edit2, RefreshCw, ChevronDown, Settings, X, Download, Upload } from "lucide-react";
 import blocksInfo from "../libs/blocks-info";
@@ -130,7 +131,7 @@ const searchBlocks = (
   return matches.slice(0, Math.min(Math.max(limit, 1), 20));
 };
 
-const runLocalTool = (name: string, args: unknown) => {
+const runLocalTool = (name: string, args: unknown, useToon: boolean = false) => {
   if (name !== "search_block_info") {
     return `不支持的工具：${name}`;
   }
@@ -141,10 +142,21 @@ const runLocalTool = (name: string, args: unknown) => {
   const results = searchBlocks(queryRaw, limit);
 
   if (results.length === 0) {
-    return `未找到与“${queryRaw}”相关的积木。可尝试提供积木中文文案或积木 id。`;
+    return `未找到与"${queryRaw}"相关的积木。可尝试提供积木中文文案或积木 id。`;
   }
 
   const raw = results.map(({ block, category }) => ({ category, ...block }));
+  
+  // 如果启用了 TOON 格式，使用 TOON 编码以减少 token 使用
+  if (useToon) {
+    try {
+      return toonEncode(raw);
+    } catch (error) {
+      console.error("TOON encoding failed, falling back to JSON:", error);
+      return JSON.stringify(raw, null, 2);
+    }
+  }
+  
   return JSON.stringify(raw, null, 2);
 };
 
@@ -257,6 +269,7 @@ export const ChatInterface: React.FC = () => {
   const [model, setModel] = useState<string>("mistralai/devstral-2512:free");
   const [agentMode, setAgentMode] = useState(true);
   const [enableReasoning, setEnableReasoning] = useState(true);
+  const [useToonFormat, setUseToonFormat] = useState(true);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [isInitialized, setIsInitialized] = useState(false);
@@ -527,6 +540,7 @@ export const ChatInterface: React.FC = () => {
     history: Message[],
     sessionId: string,
     aiResponseId: string,
+    useToon: boolean = false,
   ) => {
     let workingHistory = [...history];
 
@@ -559,7 +573,7 @@ export const ChatInterface: React.FC = () => {
 
       const toolMessages = assistantRecord.toolCalls.map((call) => {
         const parsedArgs = safeJsonParse(call.function.arguments || "{}") || {};
-        const result = runLocalTool(call.function.name, parsedArgs);
+        const result = runLocalTool(call.function.name, parsedArgs, useToon);
 
         return {
           id: `tool-${call.id}`,
@@ -666,6 +680,9 @@ export const ChatInterface: React.FC = () => {
           if (typeof parsed.enableReasoning === "boolean") {
             setEnableReasoning(parsed.enableReasoning);
           }
+          if (typeof parsed.useToonFormat === "boolean") {
+            setUseToonFormat(parsed.useToonFormat);
+          }
           if (typeof parsed.customSystemPrompt === "string") {
             setCustomSystemPrompt(parsed.customSystemPrompt);
           }
@@ -718,6 +735,7 @@ export const ChatInterface: React.FC = () => {
           model, 
           agentMode,
           enableReasoning,
+          useToonFormat,
           customSystemPrompt,
           temperature,
           maxTokens,
@@ -730,7 +748,7 @@ export const ChatInterface: React.FC = () => {
     } catch (err) {
       console.error("Failed to save chat history:", err);
     }
-  }, [sessions, activeSessionId, model, agentMode, enableReasoning, customSystemPrompt, temperature, maxTokens, customApiKey, customBaseUrl, customModels, renderMarkdown, isInitialized]);
+  }, [sessions, activeSessionId, model, agentMode, enableReasoning, useToonFormat, customSystemPrompt, temperature, maxTokens, customApiKey, customBaseUrl, customModels, renderMarkdown, isInitialized]);
 
   const handleCreateSession = () => {
     const nextIndex = sessions.length + 1;
@@ -890,7 +908,7 @@ export const ChatInterface: React.FC = () => {
       }
 
       if (agentMode) {
-        await runAgentTurn(apiKey || "", conversation, sessionId, aiResponseId);
+        await runAgentTurn(apiKey || "", conversation, sessionId, aiResponseId, useToonFormat);
       } else {
         await streamCompletion(
           apiKey || "",
@@ -1061,7 +1079,7 @@ export const ChatInterface: React.FC = () => {
       const messagesToSend = session.messages.slice(0, fromIndex + 1);
 
       if (agentMode) {
-        await runAgentTurn(apiKey || "", messagesToSend, sessionId, aiResponseId);
+        await runAgentTurn(apiKey || "", messagesToSend, sessionId, aiResponseId, useToonFormat);
       } else {
         await streamCompletion(
           apiKey || "",
@@ -1400,6 +1418,20 @@ export const ChatInterface: React.FC = () => {
                 <span>启用 Agent 模式</span>
               </label>
               <div className="settings-hint">允许AI调用工具查询积木信息</div>
+            </div>
+
+            {/* TOON 格式 */}
+            <div className="settings-section">
+              <label className="settings-label">
+                <input
+                  type="checkbox"
+                  checked={useToonFormat}
+                  onChange={(e) => setUseToonFormat(e.target.checked)}
+                  className="settings-checkbox"
+                />
+                <span>启用 TOON 格式</span>
+              </label>
+              <div className="settings-hint">使用紧凑的 TOON 格式编码工具调用结果，减少 token 使用</div>
             </div>
 
             {/* 渲染Markdown */}

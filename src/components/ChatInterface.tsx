@@ -1,14 +1,55 @@
-import React, { useEffect, useRef, useState } from "react";
-import { OpenRouter } from "@openrouter/sdk";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import OpenAI from "openai";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { Copy, Edit2, RefreshCw, ChevronDown } from "lucide-react";
+import blocksInfo from "../libs/blocks-info";
 import "./ChatInterface.css";
+
+type ToolCall = OpenAI.Chat.Completions.ChatCompletionMessageToolCall;
+type ChatCompletionMessageParam = OpenAI.Chat.Completions.ChatCompletionMessageParam;
+type ChatCompletionTool = OpenAI.Chat.Completions.ChatCompletionTool;
+type ToolCallChunk = NonNullable<
+  OpenAI.Chat.Completions.ChatCompletionChunk["choices"][number]["delta"]["tool_calls"]
+>[number];
+type ChatHistoryMessage = { role: "user" | "assistant"; content: string };
+
+type BlockParameterOption = {
+  id?: string;
+  description?: string;
+  messages?: Record<string, string>;
+  [key: string]: unknown;
+};
+
+type BlockParameter = {
+  name: string;
+  type?: string;
+  description?: string;
+  placeholder?: string;
+  options?: BlockParameterOption[];
+};
+
+type BlockInfo = {
+  id: string;
+  description?: string;
+  messages?: Record<string, string>;
+  parameters?: BlockParameter[];
+  shape?: string;
+  [key: string]: unknown;
+};
+
+type BlockGroup = {
+  category: string;
+  blocks: BlockInfo[];
+};
 
 interface Message {
   id: string;
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "tool";
   content: string;
   thinking?: string;
+  toolCalls?: ToolCall[];
+  toolCallId?: string;
+  name?: string;
 }
 
 interface ChatSession {
@@ -18,6 +59,127 @@ interface ChatSession {
   createdAt: number;
 }
 
+const BASE_SYSTEM_PROMPT = `你是一个友好的编程助手，专门帮助用户学习Scratch编程。
+严格遵守以下规则：
+- 使用<scratchblocks></scratchblocks>标签（多行）或<sb></sb>标签（行内）包裹Scratch代码。
+- 多个条件或项时，必须逐层嵌套：if <<<A> or <B>> or <C>> then，(((x) + (y)) + (z)))。
+- 不允许注释单独一行，只能放在代码行尾。
+- 不允许将一个代码块拆分成多行。`;
+
+const blockGroups: BlockGroup[] = blocksInfo as BlockGroup[];
+
+const TOOL_DEFINITIONS: ChatCompletionTool[] = [
+  {
+    type: "function",
+    function: {
+      name: "search_block_info",
+      description:
+        "查询 Scratch 积木信息（中文文案、描述、参数类型和所属类别），返回最相关的若干条目用于回答问题。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "积木中文名称、显示文案或积木 id 关键字",
+          },
+          limit: {
+            type: "integer",
+            description: "最多返回多少条（默认 5，最大 20）",
+            minimum: 1,
+            maximum: 20,
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+];
+
+const normalizeText = (value: string) => value.toLowerCase();
+
+// 将查询拆分为英文/数字词片段或单个中文字符，便于分词匹配
+const tokenizeQuery = (raw: string): string[] => {
+  const normalized = normalizeText(raw.trim());
+  if (!normalized) return [];
+
+  const tokens = normalized.match(/[a-z0-9]+|[\u4e00-\u9fa5]/g);
+  return tokens?.filter(Boolean) ?? [];
+};
+
+const searchBlocks = (
+  query: string,
+  limit: number,
+): Array<{ block: BlockInfo; category: string }> => {
+  const tokens = tokenizeQuery(query);
+  if (tokens.length === 0) return [];
+
+  const matches: Array<{ block: BlockInfo; category: string }> = [];
+  blockGroups.forEach((group) => {
+    group.blocks.forEach((block) => {
+      const zh = block.messages?.zh_cn ?? "";
+      const pool = normalizeText([block.id, block.description || "", zh].join("\n"));
+
+      // 所有词片段都需命中，支持中文分字和英文/数字分词
+      const isMatch = tokens.every((token) => pool.includes(token));
+      if (isMatch) {
+        matches.push({ block, category: group.category });
+      }
+    });
+  });
+
+  return matches.slice(0, Math.min(Math.max(limit, 1), 20));
+};
+
+const runLocalTool = (name: string, args: unknown) => {
+  if (name !== "search_block_info") {
+    return `不支持的工具：${name}`;
+  }
+
+  const limitRaw = (args as { limit?: number })?.limit;
+  const queryRaw = (args as { query?: string })?.query ?? "";
+  const limit = typeof limitRaw === "number" ? limitRaw : 5;
+  const results = searchBlocks(queryRaw, limit);
+
+  if (results.length === 0) {
+    return `未找到与“${queryRaw}”相关的积木。可尝试提供积木中文文案或积木 id。`;
+  }
+
+  const raw = results.map(({ block, category }) => ({ category, ...block }));
+  return JSON.stringify(raw, null, 2);
+};
+
+const getSystemMessage = (agentEnabled: boolean): ChatCompletionMessageParam => ({
+  role: "system",
+  content: agentEnabled
+    ? `${BASE_SYSTEM_PROMPT}\n- 如需查询积木含义、参数或类别，请调用工具 search_block_info 并基于返回结果作答。`
+    : BASE_SYSTEM_PROMPT,
+});
+
+const toApiMessage = (msg: Message): ChatCompletionMessageParam => {
+  if (msg.role === "tool") {
+    return {
+      role: "tool",
+      content: msg.content,
+      tool_call_id: msg.toolCallId || msg.id,
+    } as const;
+  }
+
+  return {
+    role: msg.role,
+    content: msg.content,
+    ...(msg.toolCalls ? { tool_calls: msg.toolCalls } : {}),
+  } as const;
+};
+
+const safeJsonParse = (raw: string) => {
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    console.error("Failed to parse tool arguments:", err);
+    return null;
+  }
+};
+
 export const ChatInterface: React.FC = () => {
   const STORAGE_KEY = "chat_sessions_v1";
 
@@ -26,12 +188,14 @@ export const ChatInterface: React.FC = () => {
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [model, setModel] = useState<string>("mistralai/devstral-2512:free");
+  const [agentMode, setAgentMode] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [isInitialized, setIsInitialized] = useState(false);
   const [thinkingExpanded, setThinkingExpanded] = useState<
     Record<string, boolean>
   >({});
+  const [toolExpanded, setToolExpanded] = useState<Record<string, boolean>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const prevMessagesLength = useRef(0);
@@ -44,13 +208,37 @@ export const ChatInterface: React.FC = () => {
   });
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
-  const messages = activeSession?.messages || [];
+  const messages = useMemo(
+    () => activeSession?.messages ?? [],
+    [activeSession],
+  );
+  const visibleMessages = useMemo(
+    () => messages.filter((msg) => msg.role !== "tool"),
+    [messages],
+  );
 
-  const systemMessage = {
-    role: "system" as const,
-    content:
-      "你是一个友好的编程助手，专门帮助用户学习Scratch编程。当用户要求提供Scratch脚本代码时，使用<scratchblocks></scratchblocks>标签（多行）或<sb></sb>标签（行内）来渲染Scratch块。代码使用用户的语言编写。",
-  };
+  const toSendableHistory = (msgs: Message[]): ChatHistoryMessage[] =>
+    msgs
+      .filter(
+        (m): m is Message & { role: "user" | "assistant" } =>
+          m.role === "user" || m.role === "assistant",
+      )
+      .map((m) => ({ role: m.role, content: m.content }));
+
+  const toolResults = useMemo(() => {
+    const map: Record<string, { content: string; name?: string }> = {};
+    messages.forEach((msg) => {
+      if (msg.role === "tool" && msg.toolCallId) {
+        map[msg.toolCallId] = { content: msg.content, name: msg.name };
+      }
+    });
+    return map;
+  }, [messages]);
+
+  const systemMessage = useMemo(
+    () => getSystemMessage(agentMode),
+    [agentMode],
+  );
 
   const extractText = (value: unknown): string => {
     if (!value) return "";
@@ -84,21 +272,25 @@ export const ChatInterface: React.FC = () => {
 
   const buildChatBody = (
     history: Array<{ role: "user" | "assistant"; content: string }>,
+    agentEnabled = false,
   ) => ({
     model,
     stream: true as const,
-    messages: [systemMessage, ...history],
+    messages: [agentEnabled ? getSystemMessage(true) : systemMessage, ...history],
     ...(isReasoningModel(model)
       ? { reasoning: { effort: "medium" as const } }
       : {}),
   });
 
   const createClient = (apiKey: string) =>
-    new OpenRouter({
+    new OpenAI({
       apiKey,
-      serverURL: "https://openrouter.ai/api/v1",
-      httpReferer: window.location.origin,
-      xTitle: "Scratch AI Studio",
+      baseURL: "https://openrouter.ai/api/v1",
+      defaultHeaders: {
+        "HTTP-Referer": window.location.origin,
+        "X-Title": "Scratch AI Studio",
+      },
+      dangerouslyAllowBrowser: true,
     });
 
   const streamCompletion = async (
@@ -108,7 +300,7 @@ export const ChatInterface: React.FC = () => {
     aiResponseId: string,
   ) => {
     const client = createClient(apiKey);
-    const stream = await client.chat.send(buildChatBody(history));
+    const stream = await client.chat.completions.create(buildChatBody(history));
 
     let fullContent = "";
     let fullThinking = "";
@@ -162,6 +354,196 @@ export const ChatInterface: React.FC = () => {
     }
   };
 
+  const streamAgentPass = async (
+    apiKey: string,
+    workingHistory: Message[],
+    sessionId: string,
+    assistantId: string,
+  ) => {
+    const messagesPayload: ChatCompletionMessageParam[] = [
+      getSystemMessage(true),
+      ...workingHistory.map(toApiMessage),
+    ];
+
+    const client = createClient(apiKey);
+    
+    const stream = await client.chat.completions.create({
+      model,
+      stream: true,
+      messages: messagesPayload,
+      tools: TOOL_DEFINITIONS,
+      tool_choice: "auto",
+    });
+
+    let fullContent = "";
+    let finishReason: string | null = null;
+    const toolBuilders: Array<{
+      id?: string;
+      type: "function";
+      function: { name?: string; arguments: string };
+    }> = [];
+    for await (const chunk of stream) {
+
+      const choice = chunk?.choices?.[0];
+      const delta = (choice?.delta ?? {}) as OpenAI.Chat.Completions.ChatCompletionChunk["choices"][number]["delta"];
+      finishReason = choice?.finish_reason || finishReason;
+
+      const contentDelta = extractText(delta?.content);
+      if (contentDelta) fullContent += contentDelta;
+
+      const toolDeltas = delta?.tool_calls;
+      if (toolDeltas && toolDeltas.length > 0) {
+        toolDeltas.forEach((callDelta: ToolCallChunk, idx: number) => {
+          const target = toolBuilders[idx] ?? {
+            id: callDelta.id,
+            type: "function" as const,
+            function: { name: callDelta.function?.name, arguments: "" },
+          };
+          if (callDelta.id) target.id = callDelta.id;
+          if (callDelta.function?.name) target.function.name = callDelta.function.name;
+          if (callDelta.function?.arguments) {
+            target.function.arguments += callDelta.function.arguments;
+          }
+          toolBuilders[idx] = target;
+        });
+
+        setToolExpanded((prev) => ({ ...prev, [assistantId]: false }));
+      }
+
+      const toolCalls = toolBuilders.map((b, idx) => ({
+        id: b.id || `${assistantId}-tool-${idx}`,
+        type: "function" as const,
+        function: {
+          name: b.function.name || "",
+          arguments: b.function.arguments,
+        },
+      }));
+
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== sessionId) return s;
+
+          const exists = s.messages.some((msg) => msg.id === assistantId);
+          const updatedMessages = exists
+            ? s.messages.map((msg) =>
+                msg.id === assistantId
+                  ? { ...msg, role: "assistant" as const, content: fullContent, toolCalls }
+                  : msg,
+              )
+            : [
+                ...s.messages,
+                {
+                  id: assistantId,
+                  role: "assistant" as const,
+                  content: fullContent,
+                  toolCalls,
+                },
+              ];
+
+          return { ...s, messages: updatedMessages };
+        }),
+      );
+    }
+    return { content: fullContent, toolCalls: toolBuilders, finishReason };
+  };
+
+  const runAgentTurn = async (
+    apiKey: string,
+    history: Message[],
+    sessionId: string,
+    aiResponseId: string,
+  ) => {
+    let workingHistory = [...history];
+
+    // Pass 1: let model decide tool calls
+    const pass1 = await streamAgentPass(
+      apiKey,
+      workingHistory,
+      sessionId,
+      aiResponseId,
+    );
+
+    const assistantRecord: Message = {
+      id: aiResponseId,
+      role: "assistant",
+      content: pass1.content || "",
+      toolCalls: pass1.toolCalls.length
+        ? pass1.toolCalls.map((t, idx) => ({
+            id: t.id || `${aiResponseId}-tool-${idx}`,
+            type: "function" as const,
+            function: {
+              name: t.function.name || "",
+              arguments: t.function.arguments,
+            },
+          }))
+        : undefined,
+    };
+
+    if (pass1.finishReason === "tool_calls" && assistantRecord.toolCalls?.length) {
+      setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+
+      const toolMessages = assistantRecord.toolCalls.map((call) => {
+        const parsedArgs = safeJsonParse(call.function.arguments || "{}") || {};
+        const result = runLocalTool(call.function.name, parsedArgs);
+
+        return {
+          id: `tool-${call.id}`,
+          role: "tool",
+          content: result,
+          toolCallId: call.id,
+          name: call.function.name,
+        } as Message;
+      });
+
+      // Persist tool results
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                messages: [...s.messages, ...toolMessages],
+              }
+            : s,
+        ),
+      );
+
+      workingHistory = [...workingHistory, assistantRecord, ...toolMessages];
+
+      const nextAssistantId = `${aiResponseId}-final`;
+      const nextAssistant: Message = {
+        id: nextAssistantId,
+        role: "assistant",
+        content: "",
+      };
+
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                messages: [...s.messages, nextAssistant],
+              }
+            : s,
+        ),
+      );
+      setThinkingExpanded((prev) => ({ ...prev, [nextAssistantId]: true }));
+
+      // Pass 2: final answer after tools
+      await streamAgentPass(
+        apiKey,
+        workingHistory,
+        sessionId,
+        nextAssistantId,
+      );
+
+      setThinkingExpanded((prev) => ({ ...prev, [nextAssistantId]: false }));
+      return;
+    }
+
+    // No tools path, just finalize
+    setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+  };
+
   const scrollToBottom = (behavior: ScrollBehavior) => {
     messagesEndRef.current?.scrollIntoView({ behavior });
   };
@@ -185,11 +567,11 @@ export const ChatInterface: React.FC = () => {
 
   useEffect(() => {
     // 新消息使用平滑滚动
-    if (messages.length > prevMessagesLength.current) {
+    if (visibleMessages.length > prevMessagesLength.current) {
       scrollToBottom("smooth");
     }
-    prevMessagesLength.current = messages.length;
-  }, [messages]);
+    prevMessagesLength.current = visibleMessages.length;
+  }, [visibleMessages]);
 
   useEffect(() => {
     // 从本地存储加载多会话历史（仅当前版本）
@@ -202,6 +584,9 @@ export const ChatInterface: React.FC = () => {
           setActiveSessionId(parsed.activeSessionId || parsed.sessions[0].id);
           if (typeof parsed.model === "string") {
             setModel(parsed.model);
+          }
+          if (typeof parsed.agentMode === "boolean") {
+            setAgentMode(parsed.agentMode);
           }
           setIsInitialized(true);
           return;
@@ -225,12 +610,12 @@ export const ChatInterface: React.FC = () => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ sessions, activeSessionId, model }),
+        JSON.stringify({ sessions, activeSessionId, model, agentMode }),
       );
     } catch (err) {
       console.error("Failed to save chat history:", err);
     }
-  }, [sessions, activeSessionId, model, isInitialized]);
+  }, [sessions, activeSessionId, model, agentMode, isInitialized]);
 
   const handleCreateSession = () => {
     const nextIndex = sessions.length + 1;
@@ -298,6 +683,8 @@ export const ChatInterface: React.FC = () => {
     setInputValue("");
     setIsLoading(true);
 
+    const conversation = [...messages, userMessage];
+
     // AI 响应的 ID（用于后续更新）
     const aiResponseId = (Date.now() + 1).toString();
     const aiResponse: Message = {
@@ -317,7 +704,6 @@ export const ChatInterface: React.FC = () => {
     );
     setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: true }));
 
-    // 调用 OpenRouter SDK（流式）
     try {
       const apiKey = import.meta.env.VITE_OPENROUTER_API_KEY as
         | string
@@ -326,15 +712,16 @@ export const ChatInterface: React.FC = () => {
         throw new Error("缺少 VITE_OPENROUTER_API_KEY，请在 .env 中配置");
       }
 
-      await streamCompletion(
-        apiKey,
-        [
-          ...messages.map((m) => ({ role: m.role, content: m.content })),
-          { role: "user", content: userMessage.content },
-        ],
-        sessionId,
-        aiResponseId,
-      );
+      if (agentMode) {
+        await runAgentTurn(apiKey, conversation, sessionId, aiResponseId);
+      } else {
+        await streamCompletion(
+          apiKey,
+          toSendableHistory(conversation),
+          sessionId,
+          aiResponseId,
+        );
+      }
     } catch (error) {
       console.error("Error sending message:", error);
       const errorMessage = `调用失败：${error instanceof Error ? error.message : "未知错误"}`;
@@ -496,12 +883,16 @@ export const ChatInterface: React.FC = () => {
 
       const messagesToSend = session.messages.slice(0, fromIndex + 1);
 
-      await streamCompletion(
-        apiKey,
-        [...messagesToSend.map((m) => ({ role: m.role, content: m.content }))],
-        sessionId,
-        aiResponseId,
-      );
+      if (agentMode) {
+        await runAgentTurn(apiKey, messagesToSend, sessionId, aiResponseId);
+      } else {
+        await streamCompletion(
+          apiKey,
+          toSendableHistory(messagesToSend),
+          sessionId,
+          aiResponseId,
+        );
+      }
     } catch (error) {
       console.error("Error regenerating message:", error);
       const errorMessage = `调用失败：${error instanceof Error ? error.message : "未知错误"}`;
@@ -551,7 +942,7 @@ export const ChatInterface: React.FC = () => {
             >
               <div className="chat-list-title">{session.title}</div>
               <div className="chat-list-meta">
-                消息 {session.messages.length}
+                消息 {session.messages.filter((m) => m.role !== "tool").length}
               </div>
             </button>
           ))}
@@ -567,13 +958,13 @@ export const ChatInterface: React.FC = () => {
             <span className="history-label">
               {activeSession?.title || "未选择对话"}
             </span>
-            <span className="history-count">消息 {messages.length}</span>
+            <span className="history-count">消息 {visibleMessages.length}</span>
           </div>
           <div className="toolbar-actions">
             <button
               className="secondary-button"
               onClick={handleClearMessages}
-              disabled={isLoading || messages.length === 0}
+              disabled={isLoading || visibleMessages.length === 0}
             >
               清空当前
             </button>
@@ -598,7 +989,7 @@ export const ChatInterface: React.FC = () => {
 
         <div className="messages-area">
           <div ref={messagesContainerRef} className="messages-list">
-            {messages.map((msg, index) => (
+            {visibleMessages.map((msg, index) => (
               <div key={msg.id} className={`message-wrapper ${msg.role}`}>
                 {editingMessageId === msg.id ? (
                   <div className="message-edit-container">
@@ -664,6 +1055,44 @@ export const ChatInterface: React.FC = () => {
                       </div>
                     )}
                     <div className={`message ${msg.role}`}>
+                      {msg.role === "assistant" && msg.toolCalls?.length ? (
+                        <div className="tool-call-block">
+                          <div className="tool-call-header">
+                            <div className="tool-call-title">工具调用</div>
+                            <button
+                              className="tool-call-toggle"
+                              onClick={() =>
+                                setToolExpanded((prev) => ({
+                                  ...prev,
+                                  [msg.id]: !(prev[msg.id] ?? false),
+                                }))
+                              }
+                              aria-expanded={toolExpanded[msg.id] ?? false}
+                            >
+                              {(toolExpanded[msg.id] ?? false) ? "收起" : "展开"}
+                            </button>
+                          </div>
+                          {(toolExpanded[msg.id] ?? false) &&
+                            msg.toolCalls.map((call) => {
+                              const result = toolResults[call.id];
+                              return (
+                                <div key={call.id} className="tool-call-item">
+                                  <div className="tool-call-meta">
+                                    <span className="tool-name">{call.function.name}</span>
+                                    <span className="tool-args">{call.function.arguments}</span>
+                                  </div>
+                                  <div className="tool-call-result">
+                                    {result?.content ? (
+                                      <MarkdownRenderer content={result.content} />
+                                    ) : (
+                                      <span className="tool-call-muted">等待结果</span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      ) : null}
                       <MarkdownRenderer content={msg.content} />
                     </div>
                     <div className="message-actions">
@@ -719,6 +1148,15 @@ export const ChatInterface: React.FC = () => {
               TNG: DeepSeek R1T2 Chimera (free)
             </option>
           </select>
+          <label className="agent-toggle">
+            <input
+              type="checkbox"
+              checked={agentMode}
+              onChange={(e) => setAgentMode(e.target.checked)}
+              disabled={isLoading}
+            />
+            <span>Agent工具</span>
+          </label>
           <input
             type="text"
             className="chat-input"

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import OpenAI from "openai";
 import { MarkdownRenderer } from "./MarkdownRenderer";
-import { Copy, Edit2, RefreshCw, ChevronDown } from "lucide-react";
+import { Copy, Edit2, RefreshCw, ChevronDown, Settings, X, Download, Upload } from "lucide-react";
 import blocksInfo from "../libs/blocks-info";
 import "./ChatInterface.css";
 
@@ -148,12 +148,15 @@ const runLocalTool = (name: string, args: unknown) => {
   return JSON.stringify(raw, null, 2);
 };
 
-const getSystemMessage = (agentEnabled: boolean): ChatCompletionMessageParam => ({
-  role: "system",
-  content: agentEnabled
-    ? `${BASE_SYSTEM_PROMPT}\n- 如需查询积木含义、参数或类别，请调用工具 search_block_info 并基于返回结果作答。`
-    : BASE_SYSTEM_PROMPT,
-});
+const getSystemMessage = (agentEnabled: boolean, customPrompt?: string): ChatCompletionMessageParam => {
+  const basePrompt = customPrompt || BASE_SYSTEM_PROMPT;
+  return {
+    role: "system",
+    content: agentEnabled
+      ? `${basePrompt}\n- 如需查询积木含义、参数或类别，请调用工具 search_block_info 并基于返回结果作答。`
+      : basePrompt,
+  };
+};
 
 const toApiMessage = (msg: Message): ChatCompletionMessageParam => {
   if (msg.role === "tool") {
@@ -188,7 +191,8 @@ export const ChatInterface: React.FC = () => {
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [model, setModel] = useState<string>("mistralai/devstral-2512:free");
-  const [agentMode, setAgentMode] = useState(false);
+  const [agentMode, setAgentMode] = useState(true);
+  const [enableReasoning, setEnableReasoning] = useState(true);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [isInitialized, setIsInitialized] = useState(false);
@@ -196,6 +200,14 @@ export const ChatInterface: React.FC = () => {
     Record<string, boolean>
   >({});
   const [toolExpanded, setToolExpanded] = useState<Record<string, boolean>>({});
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [customSystemPrompt, setCustomSystemPrompt] = useState("");
+  const [temperature, setTemperature] = useState(0.7);
+  const [maxTokens, setMaxTokens] = useState(2000);
+  const [customApiKey, setCustomApiKey] = useState("");
+  const [customBaseUrl, setCustomBaseUrl] = useState("");
+  const [customModels, setCustomModels] = useState("");
+  const [renderMarkdown, setRenderMarkdown] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const prevMessagesLength = useRef(0);
@@ -236,8 +248,8 @@ export const ChatInterface: React.FC = () => {
   }, [messages]);
 
   const systemMessage = useMemo(
-    () => getSystemMessage(agentMode),
-    [agentMode],
+    () => getSystemMessage(agentMode, customSystemPrompt),
+    [agentMode, customSystemPrompt],
   );
 
   const extractText = (value: unknown): string => {
@@ -267,25 +279,24 @@ export const ChatInterface: React.FC = () => {
     return "";
   };
 
-  const isReasoningModel = (modelId: string) =>
-    /deepseek/i.test(modelId) && /r1/i.test(modelId);
-
   const buildChatBody = (
     history: Array<{ role: "user" | "assistant"; content: string }>,
     agentEnabled = false,
   ) => ({
     model,
     stream: true as const,
-    messages: [agentEnabled ? getSystemMessage(true) : systemMessage, ...history],
-    ...(isReasoningModel(model)
+    messages: [agentEnabled ? getSystemMessage(true, customSystemPrompt) : systemMessage, ...history],
+    temperature,
+    max_tokens: maxTokens,
+    ...(enableReasoning
       ? { reasoning: { effort: "medium" as const } }
       : {}),
   });
 
   const createClient = (apiKey: string) =>
     new OpenAI({
-      apiKey,
-      baseURL: "https://openrouter.ai/api/v1",
+      apiKey: customApiKey || apiKey,
+      baseURL: customBaseUrl || "https://openrouter.ai/api/v1",
       defaultHeaders: {
         "HTTP-Referer": window.location.origin,
         "X-Title": "Scratch AI Studio",
@@ -361,7 +372,7 @@ export const ChatInterface: React.FC = () => {
     assistantId: string,
   ) => {
     const messagesPayload: ChatCompletionMessageParam[] = [
-      getSystemMessage(true),
+      getSystemMessage(true, customSystemPrompt),
       ...workingHistory.map(toApiMessage),
     ];
 
@@ -588,6 +599,33 @@ export const ChatInterface: React.FC = () => {
           if (typeof parsed.agentMode === "boolean") {
             setAgentMode(parsed.agentMode);
           }
+          if (typeof parsed.enableReasoning === "boolean") {
+            setEnableReasoning(parsed.enableReasoning);
+          }
+          if (typeof parsed.customSystemPrompt === "string") {
+            setCustomSystemPrompt(parsed.customSystemPrompt);
+          }
+          if (typeof parsed.temperature === "number") {
+            setTemperature(parsed.temperature);
+          }
+          if (typeof parsed.maxTokens === "number") {
+            setMaxTokens(parsed.maxTokens);
+          }
+          if (typeof parsed.customApiKey === "string") {
+            setCustomApiKey(parsed.customApiKey);
+          }
+          if (typeof parsed.customBaseUrl === "string") {
+            setCustomBaseUrl(parsed.customBaseUrl);
+          }
+          if (typeof parsed.customModels === "string") {
+            setCustomModels(parsed.customModels);
+          } else if (Array.isArray(parsed.customModels)) {
+            // 兼容旧版本的数组格式
+            setCustomModels(parsed.customModels.join("\n"));
+          }
+          if (typeof parsed.renderMarkdown === "boolean") {
+            setRenderMarkdown(parsed.renderMarkdown);
+          }
           setIsInitialized(true);
           return;
         }
@@ -610,12 +648,25 @@ export const ChatInterface: React.FC = () => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ sessions, activeSessionId, model, agentMode }),
+        JSON.stringify({ 
+          sessions, 
+          activeSessionId, 
+          model, 
+          agentMode,
+          enableReasoning,
+          customSystemPrompt,
+          temperature,
+          maxTokens,
+          customApiKey,
+          customBaseUrl,
+          customModels,
+          renderMarkdown
+        }),
       );
     } catch (err) {
       console.error("Failed to save chat history:", err);
     }
-  }, [sessions, activeSessionId, model, agentMode, isInitialized]);
+  }, [sessions, activeSessionId, model, agentMode, enableReasoning, customSystemPrompt, temperature, maxTokens, customApiKey, customBaseUrl, customModels, renderMarkdown, isInitialized]);
 
   const handleCreateSession = () => {
     const nextIndex = sessions.length + 1;
@@ -663,6 +714,68 @@ export const ChatInterface: React.FC = () => {
     );
   };
 
+  const handleExportSessions = () => {
+    const exportData = {
+      sessions,
+      exportDate: new Date().toISOString(),
+      version: "1.0"
+    };
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `scratch-ai-sessions-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportSessions = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "application/json";
+    input.onchange = (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const importData = JSON.parse(event.target?.result as string);
+          if (Array.isArray(importData.sessions)) {
+            setSessions(importData.sessions);
+            if (importData.sessions.length > 0) {
+              setActiveSessionId(importData.sessions[0].id);
+            }
+          }
+        } catch (err) {
+          console.error("Failed to import sessions:", err);
+          alert("导入失败：文件格式不正确");
+        }
+      };
+      reader.readAsText(file);
+    };
+    input.click();
+  };
+
+  const handleClearAllSessions = () => {
+    if (!window.confirm("确定要清除所有会话吗？此操作不可恢复。")) return;
+    const initial = createEmptySession(1);
+    setSessions([initial]);
+    setActiveSessionId(initial.id);
+  };
+
+  const handleResetSettings = () => {
+    if (!window.confirm("确定要重置所有设置吗？")) return;
+    setCustomSystemPrompt("");
+    setTemperature(0.7);
+    setMaxTokens(2000);
+    setCustomApiKey("");
+    setCustomBaseUrl("");
+    setCustomModels("");
+    setAgentMode(true);
+    setEnableReasoning(false);
+    setRenderMarkdown(true);
+  };
+
   const handleSendMessage = async () => {
     if (!inputValue.trim() || !activeSession) return;
     const sessionId = activeSession.id;
@@ -708,15 +821,15 @@ export const ChatInterface: React.FC = () => {
       const apiKey = import.meta.env.VITE_OPENROUTER_API_KEY as
         | string
         | undefined;
-      if (!apiKey) {
-        throw new Error("缺少 VITE_OPENROUTER_API_KEY，请在 .env 中配置");
+      if (!apiKey && !customApiKey) {
+        throw new Error("缺少 API Key，请在设置中配置或在 .env 中添加 VITE_OPENROUTER_API_KEY");
       }
 
       if (agentMode) {
-        await runAgentTurn(apiKey, conversation, sessionId, aiResponseId);
+        await runAgentTurn(apiKey || "", conversation, sessionId, aiResponseId);
       } else {
         await streamCompletion(
-          apiKey,
+          apiKey || "",
           toSendableHistory(conversation),
           sessionId,
           aiResponseId,
@@ -877,17 +990,17 @@ export const ChatInterface: React.FC = () => {
       const apiKey = import.meta.env.VITE_OPENROUTER_API_KEY as
         | string
         | undefined;
-      if (!apiKey) {
-        throw new Error("缺少 VITE_OPENROUTER_API_KEY，请在 .env 中配置");
+      if (!apiKey && !customApiKey) {
+        throw new Error("缺少 API Key，请在设置中配置或在 .env 中添加 VITE_OPENROUTER_API_KEY");
       }
 
       const messagesToSend = session.messages.slice(0, fromIndex + 1);
 
       if (agentMode) {
-        await runAgentTurn(apiKey, messagesToSend, sessionId, aiResponseId);
+        await runAgentTurn(apiKey || "", messagesToSend, sessionId, aiResponseId);
       } else {
         await streamCompletion(
-          apiKey,
+          apiKey || "",
           toSendableHistory(messagesToSend),
           sessionId,
           aiResponseId,
@@ -984,6 +1097,14 @@ export const ChatInterface: React.FC = () => {
             >
               删除会话
             </button>
+            <button
+              className="secondary-button"
+              onClick={() => setSettingsOpen(!settingsOpen)}
+              disabled={isLoading}
+              title="设置"
+            >
+              <Settings size={16} />
+            </button>
           </div>
         </div>
 
@@ -1049,7 +1170,11 @@ export const ChatInterface: React.FC = () => {
                         </div>
                         {(thinkingExpanded[msg.id] ?? false) && (
                           <div className="thinking-content">
-                            <MarkdownRenderer content={msg.thinking} />
+                            {renderMarkdown ? (
+                              <MarkdownRenderer content={msg.thinking} />
+                            ) : (
+                              <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{msg.thinking}</pre>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1083,7 +1208,11 @@ export const ChatInterface: React.FC = () => {
                                   </div>
                                   <div className="tool-call-result">
                                     {result?.content ? (
-                                      <MarkdownRenderer content={result.content} />
+                                      renderMarkdown ? (
+                                        <MarkdownRenderer content={result.content} />
+                                      ) : (
+                                        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{result.content}</pre>
+                                      )
                                     ) : (
                                       <span className="tool-call-muted">等待结果</span>
                                     )}
@@ -1093,7 +1222,11 @@ export const ChatInterface: React.FC = () => {
                             })}
                         </div>
                       ) : null}
-                      <MarkdownRenderer content={msg.content} />
+                      {renderMarkdown ? (
+                        <MarkdownRenderer content={msg.content} />
+                      ) : (
+                        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{msg.content}</pre>
+                      )}
                     </div>
                     <div className="message-actions">
                       <button
@@ -1147,16 +1280,16 @@ export const ChatInterface: React.FC = () => {
             <option value="tngtech/deepseek-r1t2-chimera:free">
               TNG: DeepSeek R1T2 Chimera (free)
             </option>
+            {customModels.trim() && (
+              <optgroup label="自定义模型">
+                {customModels.split("\n").filter(line => line.trim()).map((customModel) => (
+                  <option key={customModel} value={customModel.trim()}>
+                    {customModel.trim()}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
-          <label className="agent-toggle">
-            <input
-              type="checkbox"
-              checked={agentMode}
-              onChange={(e) => setAgentMode(e.target.checked)}
-              disabled={isLoading}
-            />
-            <span>Agent工具</span>
-          </label>
           <input
             type="text"
             className="chat-input"
@@ -1175,6 +1308,202 @@ export const ChatInterface: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* 设置侧栏 */}
+      {settingsOpen && (
+        <aside className="settings-sidebar">
+          <div className="settings-header">
+            <div className="sidebar-title">设置</div>
+            <button
+              className="close-btn"
+              onClick={() => setSettingsOpen(false)}
+              title="关闭"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          
+          <div className="settings-content">
+            {/* Agent模式 */}
+            <div className="settings-section">
+              <label className="settings-label">
+                <input
+                  type="checkbox"
+                  checked={agentMode}
+                  onChange={(e) => setAgentMode(e.target.checked)}
+                  className="settings-checkbox"
+                />
+                <span>启用 Agent 模式</span>
+              </label>
+              <div className="settings-hint">允许AI调用工具查询积木信息</div>
+            </div>
+
+            {/* 渲染Markdown */}
+            <div className="settings-section">
+              <label className="settings-label">
+                <input
+                  type="checkbox"
+                  checked={renderMarkdown}
+                  onChange={(e) => setRenderMarkdown(e.target.checked)}
+                  className="settings-checkbox"
+                />
+                <span>渲染 Markdown</span>
+              </label>
+              <div className="settings-hint">关闭后将显示原始文本，方便调试</div>
+            </div>
+
+            {/* 启用思考模式 */}
+            <div className="settings-section">
+              <label className="settings-label">
+                <input
+                  type="checkbox"
+                  checked={enableReasoning}
+                  onChange={(e) => setEnableReasoning(e.target.checked)}
+                  className="settings-checkbox"
+                />
+                <span>启用思考模式</span>
+              </label>
+              <div className="settings-hint">支持推理的模型会先思考再回答</div>
+            </div>
+
+            {/* 系统提示词 */}
+            <div className="settings-section">
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
+                <label className="settings-label" style={{ margin: 0 }}>系统提示词</label>
+                <button
+                  className="settings-button"
+                  style={{ padding: "4px 10px", fontSize: "12px" }}
+                  onClick={() => setCustomSystemPrompt(BASE_SYSTEM_PROMPT)}
+                  title="将默认提示词加载到编辑框中，可在此基础上修改"
+                >
+                  加载默认
+                </button>
+              </div>
+              <textarea
+                className="settings-textarea"
+                value={customSystemPrompt}
+                onChange={(e) => setCustomSystemPrompt(e.target.value)}
+                placeholder={BASE_SYSTEM_PROMPT}
+                rows={6}
+              />
+              <div className="settings-hint">留空使用默认提示词，或点击"加载默认"按钮在默认基础上修改</div>
+            </div>
+
+            {/* 温度参数 */}
+            <div className="settings-section">
+              <label className="settings-label">
+                温度 (Temperature): {temperature.toFixed(2)}
+              </label>
+              <input
+                type="range"
+                min="0"
+                max="2"
+                step="0.01"
+                value={temperature}
+                onChange={(e) => setTemperature(parseFloat(e.target.value))}
+                className="settings-slider"
+              />
+              <div className="settings-hint">控制输出的随机性，越高越随机</div>
+            </div>
+
+            {/* 最大Tokens */}
+            <div className="settings-section">
+              <label className="settings-label">
+                最大 Tokens: {maxTokens}
+              </label>
+              <input
+                type="range"
+                min="100"
+                max="8000"
+                step="100"
+                value={maxTokens}
+                onChange={(e) => setMaxTokens(parseInt(e.target.value))}
+                className="settings-slider"
+              />
+              <div className="settings-hint">限制AI回复的最大长度</div>
+            </div>
+
+            {/* API Key */}
+            <div className="settings-section">
+              <label className="settings-label">自定义 API Key</label>
+              <input
+                type="password"
+                className="settings-input"
+                value={customApiKey}
+                onChange={(e) => setCustomApiKey(e.target.value)}
+                placeholder="留空使用环境变量中的Key"
+              />
+              <div className="settings-hint">设置后将覆盖环境变量</div>
+            </div>
+
+            {/* 服务提供商地址 */}
+            <div className="settings-section">
+              <label className="settings-label">服务提供商地址</label>
+              <input
+                type="text"
+                className="settings-input"
+                value={customBaseUrl}
+                onChange={(e) => setCustomBaseUrl(e.target.value)}
+                placeholder="https://openrouter.ai/api/v1"
+              />
+              <div className="settings-hint">留空使用默认 OpenRouter 地址</div>
+            </div>
+
+            {/* 自定义模型列表 */}
+            <div className="settings-section">
+              <label className="settings-label">自定义模型列表</label>
+              <textarea
+                className="settings-textarea"
+                value={customModels}
+                onChange={(e) => setCustomModels(e.target.value)}
+                placeholder="每行输入一个模型名称，例如：&#10;gpt-4-turbo&#10;gpt-3.5-turbo&#10;claude-3-opus"
+                rows={4}
+              />
+              <div className="settings-hint">添加后将显示在模型选择下拉框中</div>
+            </div>
+
+            {/* 会话管理 */}
+            <div className="settings-section">
+              <label className="settings-label">会话管理</label>
+              <div className="settings-buttons">
+                <button
+                  className="settings-button"
+                  onClick={handleExportSessions}
+                >
+                  <Download size={14} />
+                  <span>导出会话</span>
+                </button>
+                <button
+                  className="settings-button"
+                  onClick={handleImportSessions}
+                >
+                  <Upload size={14} />
+                  <span>导入会话</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 危险操作 */}
+            <div className="settings-section danger-section">
+              <label className="settings-label">危险操作</label>
+              <div className="settings-buttons">
+                <button
+                  className="settings-button danger-button"
+                  onClick={handleClearAllSessions}
+                >
+                  清除所有会话
+                </button>
+                <button
+                  className="settings-button danger-button"
+                  onClick={handleResetSettings}
+                >
+                  重置所有设置
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
     </div>
   );
 };

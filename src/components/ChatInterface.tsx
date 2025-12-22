@@ -287,6 +287,8 @@ export const ChatInterface: React.FC = () => {
   const [renderMarkdown, setRenderMarkdown] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editTextAreaRef = useRef<HTMLTextAreaElement>(null);
   const prevMessagesLength = useRef(0);
 
   const createEmptySession = (index: number = 1): ChatSession => ({
@@ -301,10 +303,53 @@ export const ChatInterface: React.FC = () => {
     () => activeSession?.messages ?? [],
     [activeSession],
   );
-  const visibleMessages = useMemo(
-    () => messages.filter((msg) => msg.role !== "tool"),
-    [messages],
-  );
+
+  type DisplayItem = {
+    id: string;
+    role: "user" | "assistant";
+    messages: Message[];
+    startIndex: number;
+  };
+
+  const displayItems = useMemo<DisplayItem[]>(() => {
+    const items: DisplayItem[] = [];
+    type AssistantBuffer = { messages: Message[]; startIndex: number };
+    let buffer: AssistantBuffer | undefined;
+
+    messages.forEach((msg, idx) => {
+      if (msg.role === "user") {
+        if (buffer && buffer.messages.length) {
+          const first = buffer.messages.find((m: Message) => m.role === "assistant") || buffer.messages[0];
+          items.push({
+            id: first?.id || `assistant-${idx}`,
+            role: "assistant",
+            messages: buffer.messages,
+            startIndex: buffer.startIndex ?? idx,
+          });
+        }
+        items.push({ id: msg.id, role: "user", messages: [msg], startIndex: idx });
+        buffer = undefined;
+      } else {
+        if (!buffer) buffer = { messages: [], startIndex: idx };
+        buffer.messages.push(msg);
+      }
+    });
+
+    if (buffer && buffer.messages.length) {
+      const first = buffer.messages.find((m: Message) => m.role === "assistant") || buffer.messages[0];
+      items.push({
+        id: first?.id || `assistant-final`,
+        role: "assistant",
+        messages: buffer.messages,
+        startIndex: buffer.startIndex,
+      });
+    }
+
+    return items;
+  }, [messages]);
+
+  const displayCount = displayItems.length;
+  const hasMessages = (activeSession?.messages ?? []).length > 0;
 
   const toSendableHistory = (msgs: Message[]): ChatHistoryMessage[] =>
     msgs
@@ -656,11 +701,11 @@ export const ChatInterface: React.FC = () => {
 
   useEffect(() => {
     // 新消息使用平滑滚动
-    if (visibleMessages.length > prevMessagesLength.current) {
+    if (displayItems.length > prevMessagesLength.current) {
       scrollToBottom("smooth");
     }
-    prevMessagesLength.current = visibleMessages.length;
-  }, [visibleMessages]);
+    prevMessagesLength.current = displayItems.length;
+  }, [displayItems]);
 
   useEffect(() => {
     // 从本地存储加载多会话历史（仅当前版本）
@@ -940,6 +985,22 @@ export const ChatInterface: React.FC = () => {
     }
   };
 
+  // 自动调整输入框高度
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 200)}px`;
+    }
+  }, [inputValue]);
+
+  // 自动调整编辑框高度
+  useEffect(() => {
+    if (editTextAreaRef.current) {
+      editTextAreaRef.current.style.height = "auto";
+      editTextAreaRef.current.style.height = `${editTextAreaRef.current.scrollHeight}px`;
+    }
+  }, [editingContent, editingMessageId]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -1012,31 +1073,21 @@ export const ChatInterface: React.FC = () => {
     }
   };
 
-  const handleRegenerateMessage = async (messageId: string) => {
+  const handleRegenerateBundle = async (startIndex: number) => {
     if (!activeSession || isLoading) return;
-
     const sessionId = activeSession.id;
-    const messageIndex = activeSession.messages.findIndex(
-      (m) => m.id === messageId,
-    );
-    if (messageIndex === -1) return;
 
-    const message = activeSession.messages[messageIndex];
-
-    // 只能对 assistant 消息重新生成
-    if (message.role !== "assistant") return;
-
-    // 删除当前消息及之后的所有消息
+    // 删除从捆绑开始位置之后的所有消息
     setSessions((prev) =>
       prev.map((s) =>
         s.id === sessionId
-          ? { ...s, messages: s.messages.slice(0, messageIndex) }
+          ? { ...s, messages: s.messages.slice(0, startIndex) }
           : s,
       ),
     );
 
-    // 从前一条用户消息重新生成
-    await regenerateFromMessage(sessionId, messageIndex - 1);
+    // 从前一条消息继续生成
+    await regenerateFromMessage(sessionId, startIndex - 1);
   };
 
   const regenerateFromMessage = async (
@@ -1153,13 +1204,13 @@ export const ChatInterface: React.FC = () => {
             <span className="history-label">
               {activeSession?.title || "未选择对话"}
             </span>
-            <span className="history-count">消息 {visibleMessages.length}</span>
+            <span className="history-count">消息 {displayCount}</span>
           </div>
           <div className="toolbar-actions">
             <button
               className="secondary-button"
               onClick={handleClearMessages}
-              disabled={isLoading || visibleMessages.length === 0}
+              disabled={isLoading || !hasMessages}
             >
               清空当前
             </button>
@@ -1192,156 +1243,246 @@ export const ChatInterface: React.FC = () => {
 
         <div className="messages-area">
           <div ref={messagesContainerRef} className="messages-list">
-            {visibleMessages.map((msg, index) => (
-              <div key={msg.id} className={`message-wrapper ${msg.role}`}>
-                {editingMessageId === msg.id ? (
-                  <div className="message-edit-container">
-                    <textarea
-                      className="message-edit-textarea"
-                      value={editingContent}
-                      onChange={(e) => setEditingContent(e.target.value)}
-                      autoFocus
-                    />
-                    <div className="message-edit-actions">
-                      <button
-                        className="message-action-btn save-btn"
-                        onClick={() => handleSaveEdit(msg.id)}
-                        disabled={!editingContent.trim()}
-                      >
-                        保存
-                      </button>
-                      <button
-                        className="message-action-btn cancel-btn"
-                        onClick={handleCancelEdit}
-                      >
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {msg.role === "assistant" && msg.thinking && (
-                      <div className="thinking-bubble">
-                        <div className="thinking-header">
-                          <div className="thinking-label">思考</div>
+            {displayItems.map((item) => {
+              if (item.role === "user") {
+                const userMsg = item.messages[0];
+                const isEditing = editingMessageId === userMsg.id;
+                return (
+                  <div key={item.id} className={`message-wrapper user ${isEditing ? "editing" : ""}`}>
+                    {isEditing ? (
+                      <div className="message-edit-container">
+                        <textarea
+                          ref={editTextAreaRef}
+                          className="message-edit-textarea"
+                          value={editingContent}
+                          onChange={(e) => setEditingContent(e.target.value)}
+                          autoFocus
+                        />
+                        <div className="message-edit-actions">
                           <button
-                            className="thinking-toggle-btn"
-                            onClick={() =>
-                              setThinkingExpanded((prev) => ({
-                                ...prev,
-                                [msg.id]: !(prev[msg.id] ?? false),
-                              }))
-                            }
-                            aria-expanded={thinkingExpanded[msg.id] ?? false}
-                            title={
-                              (thinkingExpanded[msg.id] ?? false)
-                                ? "折叠思考"
-                                : "展开思考"
-                            }
+                            className="message-action-btn save-btn"
+                            onClick={() => handleSaveEdit(userMsg.id)}
+                            disabled={!editingContent.trim()}
                           >
-                            <ChevronDown
-                              size={14}
-                              className={`thinking-toggle-icon ${(thinkingExpanded[msg.id] ?? false) ? "" : "collapsed"}`}
-                            />
-                            <span>
-                              {(thinkingExpanded[msg.id] ?? false)
-                                ? "收起"
-                                : "展开"}
-                            </span>
+                            保存
+                          </button>
+                          <button
+                            className="message-action-btn cancel-btn"
+                            onClick={handleCancelEdit}
+                          >
+                            取消
                           </button>
                         </div>
-                        {(thinkingExpanded[msg.id] ?? false) && (
-                          <div className="thinking-content">
-                            {renderMarkdown ? (
-                              <MarkdownRenderer content={msg.thinking} />
-                            ) : (
-                              <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{msg.thinking}</pre>
-                            )}
-                          </div>
-                        )}
                       </div>
-                    )}
-                    <div className={`message ${msg.role}`}>
-                      {msg.role === "assistant" && msg.toolCalls?.length ? (
-                        <div className="tool-call-block">
-                          <div className="tool-call-header">
-                            <div className="tool-call-title">工具调用</div>
-                            <button
-                              className="tool-call-toggle"
-                              onClick={() =>
-                                setToolExpanded((prev) => ({
-                                  ...prev,
-                                  [msg.id]: !(prev[msg.id] ?? false),
-                                }))
-                              }
-                              aria-expanded={toolExpanded[msg.id] ?? false}
-                            >
-                              {(toolExpanded[msg.id] ?? false) ? "收起" : "展开"}
-                            </button>
-                          </div>
-                          {(toolExpanded[msg.id] ?? false) &&
-                            msg.toolCalls.map((call) => {
-                              const result = toolResults[call.id];
-                              return (
-                                <div key={call.id} className="tool-call-item">
-                                  <div className="tool-call-meta">
-                                    <span className="tool-name">{call.function.name}</span>
-                                    <span className="tool-args">{call.function.arguments}</span>
-                                  </div>
-                                  <div className="tool-call-result">
-                                    {result?.content ? (
-                                      renderMarkdown ? (
-                                        <MarkdownRenderer content={result.content} />
-                                      ) : (
-                                        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{result.content}</pre>
-                                      )
-                                    ) : (
-                                      <span className="tool-call-muted">等待结果</span>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
+                    ) : (
+                      <>
+                        <div className="message user">
+                          {renderMarkdown ? (
+                            <MarkdownRenderer content={userMsg.content} />
+                          ) : (
+                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{userMsg.content}</pre>
+                          )}
                         </div>
-                      ) : null}
-                      {renderMarkdown ? (
-                        <MarkdownRenderer content={msg.content} />
-                      ) : (
-                        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{msg.content}</pre>
+                        <div className="message-actions">
+                          <button
+                            className="message-action-btn"
+                            onClick={() => handleCopyMessage(userMsg.content)}
+                            title="复制消息"
+                            disabled={isLoading}
+                          >
+                            <Copy size={14} />
+                          </button>
+                          <button
+                            className="message-action-btn"
+                            onClick={() => handleEditMessage(userMsg.id, userMsg.content)}
+                            title="编辑消息"
+                            disabled={isLoading}
+                          >
+                            <Edit2 size={14} />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              }
+
+              const assistantMessages = item.messages.filter((m) => m.role === "assistant");
+              const finalAssistant =
+                assistantMessages[assistantMessages.length - 1] || assistantMessages[0];
+              const toolSource = assistantMessages.find((m) => m.toolCalls?.length);
+              const thinkingMessages = assistantMessages.filter((m) => m.thinking);
+              const isEditing = finalAssistant ? editingMessageId === finalAssistant.id : false;
+
+              return (
+                <div key={item.id} className={`message-wrapper assistant ${isEditing ? "editing" : ""}`}>
+                  {thinkingMessages.map((m) => (
+                    <div key={`${m.id}-thinking`} className="thinking-bubble">
+                      <div className="thinking-header">
+                        <div className="thinking-label">思考</div>
+                        <button
+                          className="thinking-toggle-btn"
+                          onClick={() =>
+                            setThinkingExpanded((prev) => ({
+                              ...prev,
+                              [m.id]: !(prev[m.id] ?? false),
+                            }))
+                          }
+                          aria-expanded={thinkingExpanded[m.id] ?? false}
+                          title={(thinkingExpanded[m.id] ?? false) ? "折叠思考" : "展开思考"}
+                        >
+                          <ChevronDown
+                            size={14}
+                            className={`thinking-toggle-icon ${(thinkingExpanded[m.id] ?? false) ? "" : "collapsed"}`}
+                          />
+                          <span>{(thinkingExpanded[m.id] ?? false) ? "收起" : "展开"}</span>
+                        </button>
+                      </div>
+                      {(thinkingExpanded[m.id] ?? false) && (
+                        <div className="thinking-content">
+                          {renderMarkdown ? (
+                            <MarkdownRenderer content={m.thinking || ""} />
+                          ) : (
+                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{m.thinking}</pre>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <div className="message-actions">
-                      <button
-                        className="message-action-btn"
-                        onClick={() => handleCopyMessage(msg.content)}
-                        title="复制消息"
-                        disabled={isLoading}
-                      >
-                        <Copy size={14} />
-                      </button>
-                      <button
-                        className="message-action-btn"
-                        onClick={() => handleEditMessage(msg.id, msg.content)}
-                        title="编辑消息"
-                        disabled={isLoading}
-                      >
-                        <Edit2 size={14} />
-                      </button>
-                      {msg.role === "assistant" && index > 0 && (
+                  ))}
+
+                  {toolSource?.toolCalls?.length ? (
+                    <div className="thinking-bubble">
+                      <div className="thinking-header">
+                        <div className="thinking-label">工具调用</div>
+                        {(() => {
+                          const total = toolSource.toolCalls.length;
+                          const done = toolSource.toolCalls.reduce(
+                            (count, call) => count + (toolResults[call.id]?.content ? 1 : 0),
+                            0,
+                          );
+                          const names = Array.from(
+                            new Set(
+                              toolSource.toolCalls
+                                .map((call) => call.function.name || "")
+                                .filter(Boolean),
+                            ),
+                          );
+                          const namePart = names.length ? names.join(" / ") : "工具";
+                          const statusPart = total > 0 ? `${done}/${total} 完成` : "等待结果";
+                          const summary = `${namePart} · ${statusPart}`;
+                          return <div className="thinking-summary" title={summary}>{summary}</div>;
+                        })()}
+                        <button
+                          className="thinking-toggle-btn"
+                          onClick={() =>
+                            setToolExpanded((prev) => ({
+                              ...prev,
+                              [toolSource.id]: !(prev[toolSource.id] ?? false),
+                            }))
+                          }
+                          aria-expanded={toolExpanded[toolSource.id] ?? false}
+                          title={(toolExpanded[toolSource.id] ?? false) ? "折叠工具调用" : "展开工具调用"}
+                        >
+                          <ChevronDown
+                            size={14}
+                            className={`thinking-toggle-icon ${(toolExpanded[toolSource.id] ?? false) ? "" : "collapsed"}`}
+                          />
+                          <span>{(toolExpanded[toolSource.id] ?? false) ? "收起" : "展开"}</span>
+                        </button>
+                      </div>
+                      {(toolExpanded[toolSource.id] ?? false) && (
+                        <div className="thinking-content">
+                          {toolSource.toolCalls.map((call) => {
+                            const result = toolResults[call.id];
+                            return (
+                              <div key={call.id} className="tool-call-item">
+                                <div className="tool-call-meta">
+                                  <span className="tool-name">{call.function.name}</span>
+                                  <span className="tool-args">{call.function.arguments}</span>
+                                </div>
+                                <div className="tool-call-result">
+                                  {result?.content ? (
+                                    <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{result.content}</pre>
+                                  ) : (
+                                    <span className="tool-call-muted">等待结果</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {isEditing && finalAssistant ? (
+                    <div className="message-edit-container">
+                      <textarea
+                        ref={editTextAreaRef}
+                        className="message-edit-textarea"
+                        value={editingContent}
+                        onChange={(e) => setEditingContent(e.target.value)}
+                        autoFocus
+                        rows={1}
+                      />
+                      <div className="message-edit-actions">
+                        <button
+                          className="message-action-btn save-btn"
+                          onClick={() => handleSaveEdit(finalAssistant.id)}
+                          disabled={!editingContent.trim()}
+                        >
+                          保存
+                        </button>
+                        <button
+                          className="message-action-btn cancel-btn"
+                          onClick={handleCancelEdit}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="message assistant">
+                        {renderMarkdown ? (
+                          <MarkdownRenderer content={finalAssistant?.content || ""} />
+                        ) : (
+                          <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{finalAssistant?.content || ""}</pre>
+                        )}
+                      </div>
+                      <div className="message-actions">
                         <button
                           className="message-action-btn"
-                          onClick={() => handleRegenerateMessage(msg.id)}
-                          title="重新生成"
+                          onClick={() => handleCopyMessage(finalAssistant?.content || "")}
+                          title="复制消息"
                           disabled={isLoading}
+                        >
+                          <Copy size={14} />
+                        </button>
+                        <button
+                          className="message-action-btn"
+                          onClick={() =>
+                            finalAssistant && handleEditMessage(finalAssistant.id, finalAssistant.content)
+                          }
+                          title="编辑消息"
+                          disabled={isLoading || !finalAssistant}
+                        >
+                          <Edit2 size={14} />
+                        </button>
+                        <button
+                          className="message-action-btn"
+                          onClick={() => handleRegenerateBundle(item.startIndex)}
+                          title="重新生成"
+                          disabled={isLoading || !finalAssistant}
                         >
                           <RefreshCw size={14} />
                         </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            ))}
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
             {isLoading && (
               <div className="loading-indicator">AI 正在思考...</div>
             )}
@@ -1372,14 +1513,15 @@ export const ChatInterface: React.FC = () => {
               </optgroup>
             )}
           </select>
-          <input
-            type="text"
+          <textarea
+            ref={textareaRef}
             className="chat-input"
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="输入消息..."
             disabled={isLoading || !activeSession}
+            rows={1}
           />
           <button
             className="send-button"

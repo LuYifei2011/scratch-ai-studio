@@ -144,14 +144,21 @@
   max-width: 70%;
 }
 
+.message-wrapper.editing {
+  max-width: 100%;
+  width: 100%;
+}
+
 .message-wrapper.user {
   align-self: flex-end;
   align-items: flex-end;
 }
 
 .message-wrapper.assistant {
-  align-self: flex-start;
-  align-items: flex-start;
+  align-self: stretch;
+  align-items: stretch;
+  width: 100%;
+  max-width: 100%;
 }
 
 .message {
@@ -200,9 +207,11 @@
 
 .message.assistant {
   align-self: flex-start;
-  background-color: #e9ecef;
+  background-color: transparent;
   color: #333;
   border-bottom-left-radius: 2px;
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .thinking-bubble {
@@ -210,7 +219,7 @@
   border: 1px dashed #cbd5e1;
   color: #555;
   border-radius: 12px;
-  padding: 8px 10px;
+  padding: 4px 6px;
   width: 100%;
   box-sizing: border-box;
 }
@@ -219,7 +228,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  background-color: #f4f4f5;
+  padding: 2px 4px;
+  margin: 0;
+  z-index: 10;
+  min-height: 28px;
+}
+
+.thinking-summary {
+  flex: 1;
+  color: #666;
+  font-size: 12px;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .thinking-label {
@@ -228,7 +258,10 @@
   color: #7c7c86;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  margin-bottom: 4px;
+  margin-bottom: 0;
+  line-height: 1.2;
+  display: flex;
+  align-items: center;
 }
 
 .thinking-toggle-btn {
@@ -242,6 +275,7 @@
   padding: 4px 6px;
   border-radius: 8px;
   font-size: 12px;
+  line-height: 1;
 }
 
 .thinking-toggle-btn:hover:not(:disabled) {
@@ -261,12 +295,13 @@
 }
 
 .tool-call-block {
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  background-color: #f4f4f5;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
   padding: 8px 10px;
   margin-bottom: 8px;
   box-sizing: border-box;
+  color: #555;
 }
 
 .tool-call-header {
@@ -274,35 +309,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  position: sticky;
+  top: 0;
+  background-color: #f4f4f5;
+  padding: 8px 0;
+  margin: -8px -10px 0 -10px;
+  padding-left: 10px;
+  padding-right: 10px;
+  z-index: 10;
 }
 
 .tool-call-title {
   font-size: 12px;
   font-weight: 700;
-  color: #475569;
+  color: #7c7c86;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin-bottom: 6px;
 }
 
-.tool-call-toggle {
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #1f2937;
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.tool-call-toggle:hover:not(:disabled) {
-  background: #f8fafc;
-}
-
 .tool-call-item {
-  border-top: 1px dashed #d7dee7;
-  padding-top: 6px;
-  margin-top: 6px;
+  border-top: 1px dashed #cbd5e1;
+  padding-top: 8px;
+  margin-top: 8px;
 }
 
 .tool-call-item:first-of-type {
@@ -315,87 +344,81 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #374151;
+  color: #555;
   font-size: 13px;
   flex-wrap: wrap;
+  margin-bottom: 6px;
 }
 
 .tool-name {
   font-weight: 700;
-  color: #111827;
+  color: #333;
 }
 
 .tool-args {
   font-family: "SFMono-Regular", "Consolas", "Liberation Mono", monospace;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: 4px;
   padding: 2px 6px;
-  color: #0f172a;
+  color: #555;
   max-width: 100%;
   overflow-wrap: anywhere;
+  font-size: 12px;
 }
 
 .tool-call-result {
   margin-top: 6px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 6px 8px;
-  color: #1f2937;
+  background: rgba(0, 0, 0, 0.03);
+  border-radius: 6px;
+  padding: 8px;
+  color: #555;
 }
 
 .tool-call-muted {
-  color: #94a3b8;
+  color: #999;
   font-size: 12px;
+  font-style: italic;
 }
 
 @media (prefers-color-scheme: dark) {
   .tool-call-block {
-    background: #111827;
-    border-color: #1f2937;
+    background-color: #1f1f1f;
+    border-color: #3a3a3a;
+    color: #ccc;
+  }
+
+  .tool-call-header {
+    background-color: #1f1f1f;
   }
 
   .tool-call-title {
-    color: #e5e7eb;
-  }
-
-  .tool-call-toggle {
-    background: #0f172a;
-    color: #e5e7eb;
-    border-color: #1f2937;
-  }
-
-  .tool-call-toggle:hover:not(:disabled) {
-    background: #111827;
+    color: #9a9aa3;
   }
 
   .tool-call-item {
-    border-top-color: #1f2937;
+    border-top-color: #3a3a3a;
   }
 
   .tool-call-meta {
-    color: #d1d5db;
+    color: #ccc;
   }
 
   .tool-name {
-    color: #f9fafb;
+    color: #e0e0e0;
   }
 
   .tool-args {
-    background: #0b1224;
-    border-color: #1f2937;
-    color: #e5e7eb;
+    background: rgba(255, 255, 255, 0.05);
+    color: #ccc;
   }
 
   .tool-call-result {
-    background: #0b1224;
-    border-color: #1f2937;
-    color: #e5e7eb;
+    background: rgba(255, 255, 255, 0.03);
+    color: #ccc;
   }
 
   .tool-call-muted {
-    color: #9ca3af;
+    color: #888;
   }
 }
 
@@ -405,6 +428,7 @@
   background-color: white;
   border-top: 1px solid #eee;
   gap: 10px;
+  align-items: flex-end;
 }
 
 .chat-input {
@@ -414,6 +438,20 @@
   border-radius: 20px;
   outline: none;
   font-size: 16px;
+  box-sizing: border-box;
+}
+
+textarea.chat-input {
+  resize: none;
+  overflow-y: auto;
+  font-family: inherit;
+  line-height: 1.5;
+  min-height: 46px;
+}
+
+select.chat-input {
+  cursor: pointer;
+  height: 46px;
 }
 
 .chat-input:focus {
@@ -681,14 +719,24 @@
   }
 
   .message.assistant {
-    background-color: #2a2a2a;
+    background-color: transparent;
     color: #e0e0e0;
+    padding-left: 0;
+    padding-right: 0;
   }
 
   .thinking-bubble {
     background-color: #1f1f1f;
     border-color: #3a3a3a;
     color: #ccc;
+  }
+
+  .thinking-header {
+    background-color: #1f1f1f;
+  }
+
+  .thinking-summary {
+    color: #aaa;
   }
 
   .thinking-label {
@@ -846,7 +894,7 @@
 
 /* Message edit container */
 .message-edit-container {
-  width: 60vw;
+  width: 100%;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -864,15 +912,17 @@
 
 .message-edit-textarea {
   width: 100%;
-  min-height: 100px;
   padding: 10px;
   border: 1px solid #ddd;
   border-radius: 8px;
   font-family: inherit;
   font-size: 14px;
-  resize: vertical;
+  resize: none;
   outline: none;
   box-sizing: border-box;
+  overflow-y: hidden;
+  line-height: 1.5;
+  min-height: 46px;
 }
 
 .message-edit-textarea:focus {

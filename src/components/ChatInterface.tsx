@@ -285,6 +285,14 @@ export const ChatInterface: React.FC = () => {
   const [customBaseUrl, setCustomBaseUrl] = useState("");
   const [customModels, setCustomModels] = useState("");
   const [renderMarkdown, setRenderMarkdown] = useState(true);
+  const [maxToolCallDepth, setMaxToolCallDepth] = useState(10);
+  const [depthLimitPrompt, setDepthLimitPrompt] = useState<{
+    apiKey: string;
+    history: Message[];
+    sessionId: string;
+    aiResponseId: string;
+    depth: number;
+  } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -586,11 +594,28 @@ export const ChatInterface: React.FC = () => {
     sessionId: string,
     aiResponseId: string,
     useToon: boolean = false,
+    depth: number = 0,
   ) => {
+    // 防止无限递归
+    if (depth >= maxToolCallDepth) {
+      console.warn(`达到最大工具调用深度 ${maxToolCallDepth}`);
+      
+      // 保存继续请求的上下文信息，显示非阻塞提示
+      setDepthLimitPrompt({
+        apiKey,
+        history,
+        sessionId,
+        aiResponseId,
+        depth,
+      });
+      setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+      return;
+    }
+
     let workingHistory = [...history];
 
-    // Pass 1: let model decide tool calls
-    const pass1 = await streamAgentPass(
+    // 当前轮次：让模型决定是否需要工具调用
+    const currentPass = await streamAgentPass(
       apiKey,
       workingHistory,
       sessionId,
@@ -600,9 +625,9 @@ export const ChatInterface: React.FC = () => {
     const assistantRecord: Message = {
       id: aiResponseId,
       role: "assistant",
-      content: pass1.content || "",
-      toolCalls: pass1.toolCalls.length
-        ? pass1.toolCalls.map((t, idx) => ({
+      content: currentPass.content || "",
+      toolCalls: currentPass.toolCalls.length
+        ? currentPass.toolCalls.map((t, idx) => ({
             id: t.id || `${aiResponseId}-tool-${idx}`,
             type: "function" as const,
             function: {
@@ -613,7 +638,8 @@ export const ChatInterface: React.FC = () => {
         : undefined,
     };
 
-    if (pass1.finishReason === "tool_calls" && assistantRecord.toolCalls?.length) {
+    // 如果模型请求工具调用，则执行工具并继续下一轮
+    if (currentPass.finishReason === "tool_calls" && assistantRecord.toolCalls?.length) {
       setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
 
       const toolMessages = assistantRecord.toolCalls.map((call) => {
@@ -629,7 +655,7 @@ export const ChatInterface: React.FC = () => {
         } as Message;
       });
 
-      // Persist tool results
+      // 持久化工具执行结果
       setSessions((prev) =>
         prev.map((s) =>
           s.id === sessionId
@@ -643,7 +669,8 @@ export const ChatInterface: React.FC = () => {
 
       workingHistory = [...workingHistory, assistantRecord, ...toolMessages];
 
-      const nextAssistantId = `${aiResponseId}-final`;
+      // 创建下一轮的 assistant 消息
+      const nextAssistantId = depth === 0 ? `${aiResponseId}-final` : `${aiResponseId}-turn-${depth + 1}`;
       const nextAssistant: Message = {
         id: nextAssistantId,
         role: "assistant",
@@ -662,19 +689,20 @@ export const ChatInterface: React.FC = () => {
       );
       setThinkingExpanded((prev) => ({ ...prev, [nextAssistantId]: true }));
 
-      // Pass 2: final answer after tools
-      await streamAgentPass(
+      // 递归调用，处理下一轮（可能还会有工具调用）
+      await runAgentTurn(
         apiKey,
         workingHistory,
         sessionId,
         nextAssistantId,
+        useToon,
+        depth + 1,
       );
 
-      setThinkingExpanded((prev) => ({ ...prev, [nextAssistantId]: false }));
       return;
     }
 
-    // No tools path, just finalize
+    // 没有工具调用，完成当前轮次
     setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
   };
 
@@ -752,6 +780,9 @@ export const ChatInterface: React.FC = () => {
           if (typeof parsed.renderMarkdown === "boolean") {
             setRenderMarkdown(parsed.renderMarkdown);
           }
+          if (typeof parsed.maxToolCallDepth === "number") {
+            setMaxToolCallDepth(parsed.maxToolCallDepth);
+          }
           setIsInitialized(true);
           return;
         }
@@ -787,13 +818,14 @@ export const ChatInterface: React.FC = () => {
           customApiKey,
           customBaseUrl,
           customModels,
-          renderMarkdown
+          renderMarkdown,
+          maxToolCallDepth
         }),
       );
     } catch (err) {
       console.error("Failed to save chat history:", err);
     }
-  }, [sessions, activeSessionId, model, agentMode, enableReasoning, useToonFormat, customSystemPrompt, temperature, maxTokens, customApiKey, customBaseUrl, customModels, renderMarkdown, isInitialized]);
+  }, [sessions, activeSessionId, model, agentMode, enableReasoning, useToonFormat, customSystemPrompt, temperature, maxTokens, customApiKey, customBaseUrl, customModels, renderMarkdown, maxToolCallDepth, isInitialized]);
 
   const handleCreateSession = () => {
     const nextIndex = sessions.length + 1;
@@ -901,6 +933,71 @@ export const ChatInterface: React.FC = () => {
     setAgentMode(true);
     setEnableReasoning(false);
     setRenderMarkdown(true);
+    setMaxToolCallDepth(10);
+  };
+
+  const handleContinueAfterDepthLimit = async () => {
+    if (!depthLimitPrompt) return;
+    
+    const { apiKey, history, sessionId, aiResponseId } = depthLimitPrompt;
+    setDepthLimitPrompt(null);
+    setIsLoading(true);
+    
+    try {
+      // 用户选择继续，从深度0重新开始计数
+      await runAgentTurn(
+        apiKey,
+        history,
+        sessionId,
+        aiResponseId,
+        useToonFormat,
+        0, // 重置深度为0
+      );
+    } catch (error) {
+      console.error("Error continuing after depth limit:", error);
+      const errorMessage = formatErrorMessage(error);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                messages: s.messages.map((msg) =>
+                  msg.id === aiResponseId
+                    ? { ...msg, content: errorMessage }
+                    : msg,
+                ),
+              }
+            : s,
+        ),
+      );
+      setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleStopAfterDepthLimit = () => {
+    if (!depthLimitPrompt) return;
+    
+    const { sessionId, aiResponseId } = depthLimitPrompt;
+    setDepthLimitPrompt(null);
+    setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
+    
+    // 更新消息内容，标记为已停止
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === sessionId
+          ? {
+              ...s,
+              messages: s.messages.map((msg) =>
+                msg.id === aiResponseId && !msg.content
+                  ? { ...msg, content: "（已停止生成）" }
+                  : msg,
+              ),
+            }
+          : s,
+      ),
+    );
   };
 
   const handleSendMessage = async () => {
@@ -1310,7 +1407,6 @@ export const ChatInterface: React.FC = () => {
               const assistantMessages = item.messages.filter((m) => m.role === "assistant");
               const finalAssistant =
                 assistantMessages[assistantMessages.length - 1] || assistantMessages[0];
-              const toolSource = assistantMessages.find((m) => m.toolCalls?.length);
               const thinkingMessages = assistantMessages.filter((m) => m.thinking);
               const isEditing = finalAssistant ? editingMessageId === finalAssistant.id : false;
 
@@ -1350,71 +1446,89 @@ export const ChatInterface: React.FC = () => {
                     </div>
                   ))}
 
-                  {toolSource?.toolCalls?.length ? (
-                    <div className="thinking-bubble">
-                      <div className="thinking-header">
-                        <div className="thinking-label">工具调用</div>
-                        {(() => {
-                          const total = toolSource.toolCalls.length;
-                          const done = toolSource.toolCalls.reduce(
-                            (count, call) => count + (toolResults[call.id]?.content ? 1 : 0),
-                            0,
-                          );
-                          const names = Array.from(
-                            new Set(
-                              toolSource.toolCalls
-                                .map((call) => call.function.name || "")
-                                .filter(Boolean),
-                            ),
-                          );
-                          const namePart = names.length ? names.join(" / ") : "工具";
-                          const statusPart = total > 0 ? `${done}/${total} 完成` : "等待结果";
-                          const summary = `${namePart} · ${statusPart}`;
-                          return <div className="thinking-summary" title={summary}>{summary}</div>;
-                        })()}
-                        <button
-                          className="thinking-toggle-btn"
-                          onClick={() =>
-                            setToolExpanded((prev) => ({
-                              ...prev,
-                              [toolSource.id]: !(prev[toolSource.id] ?? false),
-                            }))
-                          }
-                          aria-expanded={toolExpanded[toolSource.id] ?? false}
-                          title={(toolExpanded[toolSource.id] ?? false) ? "折叠工具调用" : "展开工具调用"}
-                        >
-                          <ChevronDown
-                            size={14}
-                            className={`thinking-toggle-icon ${(toolExpanded[toolSource.id] ?? false) ? "" : "collapsed"}`}
-                          />
-                          <span>{(toolExpanded[toolSource.id] ?? false) ? "收起" : "展开"}</span>
-                        </button>
-                      </div>
-                      {(toolExpanded[toolSource.id] ?? false) && (
-                        <div className="thinking-content">
-                          {toolSource.toolCalls.map((call) => {
-                            const result = toolResults[call.id];
-                            return (
-                              <div key={call.id} className="tool-call-item">
-                                <div className="tool-call-meta">
-                                  <span className="tool-name">{call.function.name}</span>
-                                  <span className="tool-args">{call.function.arguments}</span>
-                                </div>
-                                <div className="tool-call-result">
-                                  {result?.content ? (
-                                    <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{result.content}</pre>
-                                  ) : (
-                                    <span className="tool-call-muted">等待结果</span>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
+                  {/* 按顺序交替显示每个 assistant 消息的内容和工具调用 */}
+                  {assistantMessages.map((msg) => (
+                    <React.Fragment key={msg.id}>
+                      {/* 显示消息内容（如果有） */}
+                      {msg.content && (
+                        <div className="message assistant">
+                          {renderMarkdown ? (
+                            <MarkdownRenderer content={msg.content} />
+                          ) : (
+                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{msg.content}</pre>
+                          )}
                         </div>
                       )}
-                    </div>
-                  ) : null}
 
+                      {/* 显示该消息的工具调用（如果有） */}
+                      {msg.toolCalls?.length ? (
+                        <div className="thinking-bubble">
+                          <div className="thinking-header">
+                            <div className="thinking-label">工具调用</div>
+                            {(() => {
+                              const total = msg.toolCalls.length;
+                              const done = msg.toolCalls.reduce(
+                                (count, call) => count + (toolResults[call.id]?.content ? 1 : 0),
+                                0,
+                              );
+                              const names = Array.from(
+                                new Set(
+                                  msg.toolCalls
+                                    .map((call) => call.function.name || "")
+                                    .filter(Boolean),
+                                ),
+                              );
+                              const namePart = names.length ? names.join(" / ") : "工具";
+                              const statusPart = total > 0 ? `${done}/${total} 完成` : "等待结果";
+                              const summary = `${namePart} · ${statusPart}`;
+                              return <div className="thinking-summary" title={summary}>{summary}</div>;
+                            })()}
+                            <button
+                              className="thinking-toggle-btn"
+                              onClick={() =>
+                                setToolExpanded((prev) => ({
+                                  ...prev,
+                                  [msg.id]: !(prev[msg.id] ?? false),
+                                }))
+                              }
+                              aria-expanded={toolExpanded[msg.id] ?? false}
+                              title={(toolExpanded[msg.id] ?? false) ? "折叠工具调用" : "展开工具调用"}
+                            >
+                              <ChevronDown
+                                size={14}
+                                className={`thinking-toggle-icon ${(toolExpanded[msg.id] ?? false) ? "" : "collapsed"}`}
+                              />
+                              <span>{(toolExpanded[msg.id] ?? false) ? "收起" : "展开"}</span>
+                            </button>
+                          </div>
+                          {(toolExpanded[msg.id] ?? false) && (
+                            <div className="thinking-content">
+                              {msg.toolCalls.map((call) => {
+                                const result = toolResults[call.id];
+                                return (
+                                  <div key={call.id} className="tool-call-item">
+                                    <div className="tool-call-meta">
+                                      <span className="tool-name">{call.function.name}</span>
+                                      <span className="tool-args">{call.function.arguments}</span>
+                                    </div>
+                                    <div className="tool-call-result">
+                                      {result?.content ? (
+                                        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{result.content}</pre>
+                                      ) : (
+                                        <span className="tool-call-muted">等待结果</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+                    </React.Fragment>
+                  ))}
+
+                  {/* 编辑模式和操作按钮 */}
                   {isEditing && finalAssistant ? (
                     <div className="message-edit-container">
                       <textarea
@@ -1442,49 +1556,74 @@ export const ChatInterface: React.FC = () => {
                       </div>
                     </div>
                   ) : (
-                    <>
-                      <div className="message assistant">
-                        {renderMarkdown ? (
-                          <MarkdownRenderer content={finalAssistant?.content || ""} />
-                        ) : (
-                          <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{finalAssistant?.content || ""}</pre>
-                        )}
-                      </div>
-                      <div className="message-actions">
-                        <button
-                          className="message-action-btn"
-                          onClick={() => handleCopyMessage(finalAssistant?.content || "")}
-                          title="复制消息"
-                          disabled={isLoading}
-                        >
-                          <Copy size={14} />
-                        </button>
-                        <button
-                          className="message-action-btn"
-                          onClick={() =>
-                            finalAssistant && handleEditMessage(finalAssistant.id, finalAssistant.content)
-                          }
-                          title="编辑消息"
-                          disabled={isLoading || !finalAssistant}
-                        >
-                          <Edit2 size={14} />
-                        </button>
-                        <button
-                          className="message-action-btn"
-                          onClick={() => handleRegenerateBundle(item.startIndex)}
-                          title="重新生成"
-                          disabled={isLoading || !finalAssistant}
-                        >
-                          <RefreshCw size={14} />
-                        </button>
-                      </div>
-                    </>
+                    <div className="message-actions">
+                      <button
+                        className="message-action-btn"
+                        onClick={() => {
+                          const allContent = assistantMessages.map(m => m.content).filter(Boolean).join('\n\n');
+                          handleCopyMessage(allContent);
+                        }}
+                        title="复制消息"
+                        disabled={isLoading}
+                      >
+                        <Copy size={14} />
+                      </button>
+                      <button
+                        className="message-action-btn"
+                        onClick={() =>
+                          finalAssistant && handleEditMessage(finalAssistant.id, finalAssistant.content)
+                        }
+                        title="编辑消息"
+                        disabled={isLoading || !finalAssistant}
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                      <button
+                        className="message-action-btn"
+                        onClick={() => handleRegenerateBundle(item.startIndex)}
+                        title="重新生成"
+                        disabled={isLoading || !finalAssistant}
+                      >
+                        <RefreshCw size={14} />
+                      </button>
+                    </div>
                   )}
                 </div>
               );
             })}
             {isLoading && (
               <div className="loading-indicator">AI 正在思考...</div>
+            )}
+            {depthLimitPrompt && (
+              <div className="depth-limit-prompt">
+                <div className="depth-limit-content">
+                  <div className="depth-limit-icon">⚠️</div>
+                  <div className="depth-limit-text">
+                    <div className="depth-limit-title">
+                      已达到工具调用深度限制（{maxToolCallDepth} 轮）
+                    </div>
+                    <div className="depth-limit-message">
+                      是否继续生成？继续后限制次数将重新计数。
+                    </div>
+                  </div>
+                </div>
+                <div className="depth-limit-actions">
+                  <button
+                    className="depth-limit-button continue"
+                    onClick={handleContinueAfterDepthLimit}
+                    disabled={isLoading}
+                  >
+                    继续生成
+                  </button>
+                  <button
+                    className="depth-limit-button stop"
+                    onClick={handleStopAfterDepthLimit}
+                    disabled={isLoading}
+                  >
+                    停止
+                  </button>
+                </div>
+              </div>
             )}
           </div>
           <div ref={messagesEndRef} />
@@ -1659,6 +1798,27 @@ export const ChatInterface: React.FC = () => {
                 className="settings-slider"
               />
               <div className="settings-hint">限制AI回复的最大长度</div>
+            </div>
+
+            {/* 最大工具调用深度 */}
+            <div className="settings-section">
+              <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px" }}>
+                <label className="settings-label" style={{ margin: 0 }}>最大工具调用轮数</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={maxToolCallDepth}
+                  onChange={(e) => {
+                    const val = parseInt(e.target.value);
+                    if (!isNaN(val) && val >= 1) {
+                      setMaxToolCallDepth(val);
+                    }
+                  }}
+                  className="settings-input"
+                  style={{ width: "100px" }}
+                />
+              </div>
+              <div className="settings-hint">限制智能体模式下连续调用工具的最大轮数，防止无限循环</div>
             </div>
 
             {/* API Key */}

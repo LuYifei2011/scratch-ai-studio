@@ -50,12 +50,13 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState<"preview" | "code">("preview");
-  
+
   // 宽松匹配：支持 scratch、scratchblocks、sb（忽略大小写）
   const normalizedLang = language.toLowerCase();
-  const isScratch = normalizedLang === "scratchblocks" || 
-                    normalizedLang === "scratch" || 
-                    normalizedLang === "sb";
+  const isScratch =
+    normalizedLang === "scratchblocks" ||
+    normalizedLang === "scratch" ||
+    normalizedLang === "sb";
 
   const handleCopy = async () => {
     try {
@@ -153,42 +154,59 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           const match = /language-(\w+)/.exec(className || "");
           const language = match ? match[1] : "";
           const normalizedLanguage = language.toLowerCase();
-          
+
           // 判断是否为代码块：
           // 1. 有 language 类名且不是 sb（sb 是行内块）
           // 2. 或者 inline 明确为 false
           // 3. 或者代码包含换行符（多行代码）且 inline 不是 true
-          const isCodeBlock = (language && normalizedLanguage !== 'sb') || 
-                              inline === false || 
-                              (codeText.includes('\n') && inline !== true);
-          
+          const isCodeBlock =
+            (language && normalizedLanguage !== "sb") ||
+            inline === false ||
+            (codeText.includes("\n") && inline !== true);
+
           if (isCodeBlock) {
             return (
-              <CodeBlock language={language} code={codeText.replace(/\n$/, "")} />
+              <CodeBlock
+                language={language}
+                code={codeText.replace(/\n$/, "")}
+              />
             );
           }
-          
+
           // 行内代码或行内 sb 块
           // 检查是否是行内 sb 块（通过特殊标记识别）
-          if (codeText.startsWith('__SB_INLINE__') && codeText.endsWith('__SB_INLINE__')) {
+          if (
+            codeText.startsWith("__SB_INLINE__") &&
+            codeText.endsWith("__SB_INLINE__")
+          ) {
             const sbCode = codeText.slice(13, -13); // 移除前后的标记
             return <InlineScratchBlock code={sbCode} />;
           }
-          
+
           // 兼容旧的 className 方式
           if (className === "language-sb") {
             return <InlineScratchBlock code={codeText} />;
           }
-          
-          return <code className={className} {...rest}>{children}</code>;
+
+          return (
+            <code className={className} {...rest}>
+              {children}
+            </code>
+          );
         },
         pre: (props) => {
-          const children = props.children as React.ReactElement<{ className?: string; type?: string }> | undefined;
-          
+          const children = props.children as
+            | React.ReactElement<{ className?: string; type?: string }>
+            | undefined;
+
           // 检查 children 是否包含我们的 CodeBlock 组件
           // 如果是代码块，CodeBlock 会处理容器，所以这里 unwrap
           // 但要确保这只对 code 元素生效
-          if (children?.type === 'code' || (children?.props?.className && children.props.className.includes('language-'))) {
+          if (
+            children?.type === "code" ||
+            (children?.props?.className &&
+              children.props.className.includes("language-"))
+          ) {
             return <>{props.children}</>;
           }
           // 对于其他情况，保持 pre 标签

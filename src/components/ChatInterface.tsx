@@ -2,12 +2,22 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import OpenAI from "openai";
 import { encode as toonEncode } from "@toon-format/toon";
 import { MarkdownRenderer } from "./MarkdownRenderer";
-import { Copy, Edit2, RefreshCw, ChevronDown, Settings, X, Download, Upload } from "lucide-react";
+import {
+  Copy,
+  Edit2,
+  RefreshCw,
+  ChevronDown,
+  Settings,
+  X,
+  Download,
+  Upload,
+} from "lucide-react";
 import blocksInfo from "../libs/blocks-info";
 import "./ChatInterface.css";
 
 type ToolCall = OpenAI.Chat.Completions.ChatCompletionMessageToolCall;
-type ChatCompletionMessageParam = OpenAI.Chat.Completions.ChatCompletionMessageParam;
+type ChatCompletionMessageParam =
+  OpenAI.Chat.Completions.ChatCompletionMessageParam;
 type ChatCompletionTool = OpenAI.Chat.Completions.ChatCompletionTool;
 type ToolCallChunk = NonNullable<
   OpenAI.Chat.Completions.ChatCompletionChunk["choices"][number]["delta"]["tool_calls"]
@@ -118,7 +128,9 @@ const searchBlocks = (
   blockGroups.forEach((group) => {
     group.blocks.forEach((block) => {
       const zh = block.messages?.zh_cn ?? "";
-      const pool = normalizeText([block.id, block.description || "", zh].join("\n"));
+      const pool = normalizeText(
+        [block.id, block.description || "", zh].join("\n"),
+      );
 
       // 所有词片段都需命中，支持中文分字和英文/数字分词
       const isMatch = tokens.every((token) => pool.includes(token));
@@ -131,7 +143,11 @@ const searchBlocks = (
   return matches.slice(0, Math.min(Math.max(limit, 1), 20));
 };
 
-const runLocalTool = (name: string, args: unknown, useToon: boolean = false) => {
+const runLocalTool = (
+  name: string,
+  args: unknown,
+  useToon: boolean = false,
+) => {
   if (name !== "search_block_info") {
     return `不支持的工具：${name}`;
   }
@@ -146,7 +162,7 @@ const runLocalTool = (name: string, args: unknown, useToon: boolean = false) => 
   }
 
   const raw = results.map(({ block, category }) => ({ category, ...block }));
-  
+
   // 如果启用了 TOON 格式，使用 TOON 编码以减少 token 使用
   if (useToon) {
     try {
@@ -156,7 +172,7 @@ const runLocalTool = (name: string, args: unknown, useToon: boolean = false) => 
       return JSON.stringify(raw, null, 2);
     }
   }
-  
+
   return JSON.stringify(raw, null, 2);
 };
 
@@ -172,51 +188,83 @@ const formatErrorMessage = (error: unknown): string => {
 
   // 404 No endpoints found that support tool use
   if (errorMessage.includes("no endpoints found that support tool use")) {
-    return "⚠️ 当前选择的模型不支持工具调用功能\n\n💡 建议：\n• 关闭\"智能体模式\"（Agent Mode）继续对话\n• 或者切换到支持工具调用的模型（如 Claude、GPT-4 等）";
+    return '⚠️ 当前选择的模型不支持工具调用功能\n\n💡 建议：\n• 关闭"智能体模式"（Agent Mode）继续对话\n• 或者切换到支持工具调用的模型（如 Claude、GPT-4 等）';
   }
 
   // API Key 相关错误
-  if (errorMessage.includes("api key") || errorMessage.includes("unauthorized") || errorMessage.includes("401")) {
+  if (
+    errorMessage.includes("api key") ||
+    errorMessage.includes("unauthorized") ||
+    errorMessage.includes("401")
+  ) {
     return "🔑 API Key 验证失败\n\n💡 建议：\n• 检查设置中的 API Key 是否正确\n• 确认 API Key 是否有效且未过期\n• 或在项目根目录的 .env 文件中添加：VITE_OPENROUTER_API_KEY=你的key";
   }
 
   // 配额/余额不足
-  if (errorMessage.includes("quota") || errorMessage.includes("insufficient") || errorMessage.includes("balance")) {
+  if (
+    errorMessage.includes("quota") ||
+    errorMessage.includes("insufficient") ||
+    errorMessage.includes("balance")
+  ) {
     return "💳 账户配额不足\n\n💡 建议：\n• 检查 OpenRouter 账户余额\n• 考虑充值或切换到免费模型";
   }
 
   // 速率限制
-  if (errorMessage.includes("rate limit") || errorMessage.includes("too many requests") || errorMessage.includes("429")) {
+  if (
+    errorMessage.includes("rate limit") ||
+    errorMessage.includes("too many requests") ||
+    errorMessage.includes("429")
+  ) {
     return "⏱️ 请求过于频繁\n\n💡 建议：\n• 稍等片刻后再试\n• 降低请求频率";
   }
 
   // 网络连接错误
-  if (errorMessage.includes("network") || errorMessage.includes("fetch") || errorMessage.includes("timeout")) {
+  if (
+    errorMessage.includes("network") ||
+    errorMessage.includes("fetch") ||
+    errorMessage.includes("timeout")
+  ) {
     return "🌐 网络连接失败\n\n💡 建议：\n• 检查网络连接是否正常\n• 确认能否访问 OpenRouter 服务\n• 如果使用代理，请检查代理设置";
   }
 
   // 模型不存在或不可用
-  if (errorMessage.includes("model not found") || errorMessage.includes("model") && errorMessage.includes("not available")) {
+  if (
+    errorMessage.includes("model not found") ||
+    (errorMessage.includes("model") && errorMessage.includes("not available"))
+  ) {
     return "🤖 模型不可用\n\n💡 建议：\n• 检查所选模型是否存在\n• 尝试切换到其他可用模型";
   }
 
   // 请求参数错误
-  if (errorMessage.includes("invalid") || errorMessage.includes("bad request") || errorMessage.includes("400")) {
+  if (
+    errorMessage.includes("invalid") ||
+    errorMessage.includes("bad request") ||
+    errorMessage.includes("400")
+  ) {
     return "⚙️ 请求参数有误\n\n💡 建议：\n• 检查设置中的参数配置\n• 尝试重置为默认设置";
   }
 
   // 内容过滤/安全策略
-  if (errorMessage.includes("content") && (errorMessage.includes("policy") || errorMessage.includes("filter"))) {
+  if (
+    errorMessage.includes("content") &&
+    (errorMessage.includes("policy") || errorMessage.includes("filter"))
+  ) {
     return "🛡️ 内容被安全策略拦截\n\n💡 建议：\n• 调整对话内容\n• 避免敏感话题";
   }
 
   // Token 超限
-  if (errorMessage.includes("token") && (errorMessage.includes("limit") || errorMessage.includes("exceed"))) {
+  if (
+    errorMessage.includes("token") &&
+    (errorMessage.includes("limit") || errorMessage.includes("exceed"))
+  ) {
     return "📏 消息长度超出限制\n\n💡 建议：\n• 在设置中降低 Max Tokens 值\n• 缩短输入内容或清理历史消息";
   }
 
   // 服务不可用
-  if (errorMessage.includes("503") || errorMessage.includes("service unavailable")) {
+  if (
+    errorMessage.includes("503") ||
+    errorMessage.includes("service unavailable")
+  ) {
     return "🔧 服务暂时不可用\n\n💡 建议：\n• OpenRouter 服务可能正在维护\n• 请稍后重试";
   }
 
@@ -224,7 +272,10 @@ const formatErrorMessage = (error: unknown): string => {
   return `❌ 调用失败\n\n错误信息：${error.message}\n\n💡 建议：\n• 如果问题持续，请检查控制台获取详细信息\n• 访问 https://openrouter.ai/docs 查看文档`;
 };
 
-const getSystemMessage = (agentEnabled: boolean, customPrompt?: string): ChatCompletionMessageParam => {
+const getSystemMessage = (
+  agentEnabled: boolean,
+  customPrompt?: string,
+): ChatCompletionMessageParam => {
   const basePrompt = customPrompt || BASE_SYSTEM_PROMPT;
   return {
     role: "system",
@@ -327,7 +378,9 @@ export const ChatInterface: React.FC = () => {
     messages.forEach((msg, idx) => {
       if (msg.role === "user") {
         if (buffer && buffer.messages.length) {
-          const first = buffer.messages.find((m: Message) => m.role === "assistant") || buffer.messages[0];
+          const first =
+            buffer.messages.find((m: Message) => m.role === "assistant") ||
+            buffer.messages[0];
           items.push({
             id: first?.id || `assistant-${idx}`,
             role: "assistant",
@@ -335,7 +388,12 @@ export const ChatInterface: React.FC = () => {
             startIndex: buffer.startIndex ?? idx,
           });
         }
-        items.push({ id: msg.id, role: "user", messages: [msg], startIndex: idx });
+        items.push({
+          id: msg.id,
+          role: "user",
+          messages: [msg],
+          startIndex: idx,
+        });
         buffer = undefined;
       } else {
         if (!buffer) buffer = { messages: [], startIndex: idx };
@@ -344,7 +402,9 @@ export const ChatInterface: React.FC = () => {
     });
 
     if (buffer && buffer.messages.length) {
-      const first = buffer.messages.find((m: Message) => m.role === "assistant") || buffer.messages[0];
+      const first =
+        buffer.messages.find((m: Message) => m.role === "assistant") ||
+        buffer.messages[0];
       items.push({
         id: first?.id || `assistant-final`,
         role: "assistant",
@@ -415,12 +475,13 @@ export const ChatInterface: React.FC = () => {
   ) => ({
     model,
     stream: true as const,
-    messages: [agentEnabled ? getSystemMessage(true, customSystemPrompt) : systemMessage, ...history],
+    messages: [
+      agentEnabled ? getSystemMessage(true, customSystemPrompt) : systemMessage,
+      ...history,
+    ],
     temperature,
     max_tokens: maxTokens,
-    ...(enableReasoning
-      ? { reasoning: { effort: "medium" as const } }
-      : {}),
+    ...(enableReasoning ? { reasoning: { effort: "medium" as const } } : {}),
   });
 
   const createClient = (apiKey: string) =>
@@ -507,7 +568,7 @@ export const ChatInterface: React.FC = () => {
     ];
 
     const client = createClient(apiKey);
-    
+
     const stream = await client.chat.completions.create({
       model,
       stream: true,
@@ -524,9 +585,9 @@ export const ChatInterface: React.FC = () => {
       function: { name?: string; arguments: string };
     }> = [];
     for await (const chunk of stream) {
-
       const choice = chunk?.choices?.[0];
-      const delta = (choice?.delta ?? {}) as OpenAI.Chat.Completions.ChatCompletionChunk["choices"][number]["delta"];
+      const delta = (choice?.delta ??
+        {}) as OpenAI.Chat.Completions.ChatCompletionChunk["choices"][number]["delta"];
       finishReason = choice?.finish_reason || finishReason;
 
       const contentDelta = extractText(delta?.content);
@@ -541,7 +602,8 @@ export const ChatInterface: React.FC = () => {
             function: { name: callDelta.function?.name, arguments: "" },
           };
           if (callDelta.id) target.id = callDelta.id;
-          if (callDelta.function?.name) target.function.name = callDelta.function.name;
+          if (callDelta.function?.name)
+            target.function.name = callDelta.function.name;
           if (callDelta.function?.arguments) {
             target.function.arguments += callDelta.function.arguments;
           }
@@ -568,7 +630,12 @@ export const ChatInterface: React.FC = () => {
           const updatedMessages = exists
             ? s.messages.map((msg) =>
                 msg.id === assistantId
-                  ? { ...msg, role: "assistant" as const, content: fullContent, toolCalls }
+                  ? {
+                      ...msg,
+                      role: "assistant" as const,
+                      content: fullContent,
+                      toolCalls,
+                    }
                   : msg,
               )
             : [
@@ -599,7 +666,7 @@ export const ChatInterface: React.FC = () => {
     // 防止无限递归
     if (depth >= maxToolCallDepth) {
       console.warn(`达到最大工具调用深度 ${maxToolCallDepth}`);
-      
+
       // 保存继续请求的上下文信息，显示非阻塞提示
       setDepthLimitPrompt({
         apiKey,
@@ -639,7 +706,10 @@ export const ChatInterface: React.FC = () => {
     };
 
     // 如果模型请求工具调用，则执行工具并继续下一轮
-    if (currentPass.finishReason === "tool_calls" && assistantRecord.toolCalls?.length) {
+    if (
+      currentPass.finishReason === "tool_calls" &&
+      assistantRecord.toolCalls?.length
+    ) {
       setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
 
       const toolMessages = assistantRecord.toolCalls.map((call) => {
@@ -670,7 +740,10 @@ export const ChatInterface: React.FC = () => {
       workingHistory = [...workingHistory, assistantRecord, ...toolMessages];
 
       // 创建下一轮的 assistant 消息
-      const nextAssistantId = depth === 0 ? `${aiResponseId}-final` : `${aiResponseId}-turn-${depth + 1}`;
+      const nextAssistantId =
+        depth === 0
+          ? `${aiResponseId}-final`
+          : `${aiResponseId}-turn-${depth + 1}`;
       const nextAssistant: Message = {
         id: nextAssistantId,
         role: "assistant",
@@ -805,10 +878,10 @@ export const ChatInterface: React.FC = () => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ 
-          sessions, 
-          activeSessionId, 
-          model, 
+        JSON.stringify({
+          sessions,
+          activeSessionId,
+          model,
           agentMode,
           enableReasoning,
           useToonFormat,
@@ -819,13 +892,29 @@ export const ChatInterface: React.FC = () => {
           customBaseUrl,
           customModels,
           renderMarkdown,
-          maxToolCallDepth
+          maxToolCallDepth,
         }),
       );
     } catch (err) {
       console.error("Failed to save chat history:", err);
     }
-  }, [sessions, activeSessionId, model, agentMode, enableReasoning, useToonFormat, customSystemPrompt, temperature, maxTokens, customApiKey, customBaseUrl, customModels, renderMarkdown, maxToolCallDepth, isInitialized]);
+  }, [
+    sessions,
+    activeSessionId,
+    model,
+    agentMode,
+    enableReasoning,
+    useToonFormat,
+    customSystemPrompt,
+    temperature,
+    maxTokens,
+    customApiKey,
+    customBaseUrl,
+    customModels,
+    renderMarkdown,
+    maxToolCallDepth,
+    isInitialized,
+  ]);
 
   const handleCreateSession = () => {
     const nextIndex = sessions.length + 1;
@@ -877,9 +966,11 @@ export const ChatInterface: React.FC = () => {
     const exportData = {
       sessions,
       exportDate: new Date().toISOString(),
-      version: "1.0"
+      version: "1.0",
     };
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], {
+      type: "application/json",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -938,11 +1029,11 @@ export const ChatInterface: React.FC = () => {
 
   const handleContinueAfterDepthLimit = async () => {
     if (!depthLimitPrompt) return;
-    
+
     const { apiKey, history, sessionId, aiResponseId } = depthLimitPrompt;
     setDepthLimitPrompt(null);
     setIsLoading(true);
-    
+
     try {
       // 用户选择继续，从深度0重新开始计数
       await runAgentTurn(
@@ -978,11 +1069,11 @@ export const ChatInterface: React.FC = () => {
 
   const handleStopAfterDepthLimit = () => {
     if (!depthLimitPrompt) return;
-    
+
     const { sessionId, aiResponseId } = depthLimitPrompt;
     setDepthLimitPrompt(null);
     setThinkingExpanded((prev) => ({ ...prev, [aiResponseId]: false }));
-    
+
     // 更新消息内容，标记为已停止
     setSessions((prev) =>
       prev.map((s) =>
@@ -1046,11 +1137,19 @@ export const ChatInterface: React.FC = () => {
         | string
         | undefined;
       if (!apiKey && !customApiKey) {
-        throw new Error("缺少 API Key，请在设置中配置或在 .env 中添加 VITE_OPENROUTER_API_KEY");
+        throw new Error(
+          "缺少 API Key，请在设置中配置或在 .env 中添加 VITE_OPENROUTER_API_KEY",
+        );
       }
 
       if (agentMode) {
-        await runAgentTurn(apiKey || "", conversation, sessionId, aiResponseId, useToonFormat);
+        await runAgentTurn(
+          apiKey || "",
+          conversation,
+          sessionId,
+          aiResponseId,
+          useToonFormat,
+        );
       } else {
         await streamCompletion(
           apiKey || "",
@@ -1221,13 +1320,21 @@ export const ChatInterface: React.FC = () => {
         | string
         | undefined;
       if (!apiKey && !customApiKey) {
-        throw new Error("缺少 API Key，请在设置中配置或在 .env 中添加 VITE_OPENROUTER_API_KEY");
+        throw new Error(
+          "缺少 API Key，请在设置中配置或在 .env 中添加 VITE_OPENROUTER_API_KEY",
+        );
       }
 
       const messagesToSend = session.messages.slice(0, fromIndex + 1);
 
       if (agentMode) {
-        await runAgentTurn(apiKey || "", messagesToSend, sessionId, aiResponseId, useToonFormat);
+        await runAgentTurn(
+          apiKey || "",
+          messagesToSend,
+          sessionId,
+          aiResponseId,
+          useToonFormat,
+        );
       } else {
         await streamCompletion(
           apiKey || "",
@@ -1345,7 +1452,10 @@ export const ChatInterface: React.FC = () => {
                 const userMsg = item.messages[0];
                 const isEditing = editingMessageId === userMsg.id;
                 return (
-                  <div key={item.id} className={`message-wrapper user ${isEditing ? "editing" : ""}`}>
+                  <div
+                    key={item.id}
+                    className={`message-wrapper user ${isEditing ? "editing" : ""}`}
+                  >
                     {isEditing ? (
                       <div className="message-edit-container">
                         <textarea
@@ -1377,7 +1487,9 @@ export const ChatInterface: React.FC = () => {
                           {renderMarkdown ? (
                             <MarkdownRenderer content={userMsg.content} />
                           ) : (
-                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{userMsg.content}</pre>
+                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+                              {userMsg.content}
+                            </pre>
                           )}
                         </div>
                         <div className="message-actions">
@@ -1391,7 +1503,9 @@ export const ChatInterface: React.FC = () => {
                           </button>
                           <button
                             className="message-action-btn"
-                            onClick={() => handleEditMessage(userMsg.id, userMsg.content)}
+                            onClick={() =>
+                              handleEditMessage(userMsg.id, userMsg.content)
+                            }
                             title="编辑消息"
                             disabled={isLoading}
                           >
@@ -1404,14 +1518,24 @@ export const ChatInterface: React.FC = () => {
                 );
               }
 
-              const assistantMessages = item.messages.filter((m) => m.role === "assistant");
+              const assistantMessages = item.messages.filter(
+                (m) => m.role === "assistant",
+              );
               const finalAssistant =
-                assistantMessages[assistantMessages.length - 1] || assistantMessages[0];
-              const thinkingMessages = assistantMessages.filter((m) => m.thinking);
-              const isEditing = finalAssistant ? editingMessageId === finalAssistant.id : false;
+                assistantMessages[assistantMessages.length - 1] ||
+                assistantMessages[0];
+              const thinkingMessages = assistantMessages.filter(
+                (m) => m.thinking,
+              );
+              const isEditing = finalAssistant
+                ? editingMessageId === finalAssistant.id
+                : false;
 
               return (
-                <div key={item.id} className={`message-wrapper assistant ${isEditing ? "editing" : ""}`}>
+                <div
+                  key={item.id}
+                  className={`message-wrapper assistant ${isEditing ? "editing" : ""}`}
+                >
                   {thinkingMessages.map((m) => (
                     <div key={`${m.id}-thinking`} className="thinking-bubble">
                       <div className="thinking-header">
@@ -1425,13 +1549,21 @@ export const ChatInterface: React.FC = () => {
                             }))
                           }
                           aria-expanded={thinkingExpanded[m.id] ?? false}
-                          title={(thinkingExpanded[m.id] ?? false) ? "折叠思考" : "展开思考"}
+                          title={
+                            (thinkingExpanded[m.id] ?? false)
+                              ? "折叠思考"
+                              : "展开思考"
+                          }
                         >
                           <ChevronDown
                             size={14}
                             className={`thinking-toggle-icon ${(thinkingExpanded[m.id] ?? false) ? "" : "collapsed"}`}
                           />
-                          <span>{(thinkingExpanded[m.id] ?? false) ? "收起" : "展开"}</span>
+                          <span>
+                            {(thinkingExpanded[m.id] ?? false)
+                              ? "收起"
+                              : "展开"}
+                          </span>
                         </button>
                       </div>
                       {(thinkingExpanded[m.id] ?? false) && (
@@ -1439,7 +1571,9 @@ export const ChatInterface: React.FC = () => {
                           {renderMarkdown ? (
                             <MarkdownRenderer content={m.thinking || ""} />
                           ) : (
-                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{m.thinking}</pre>
+                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+                              {m.thinking}
+                            </pre>
                           )}
                         </div>
                       )}
@@ -1455,7 +1589,9 @@ export const ChatInterface: React.FC = () => {
                           {renderMarkdown ? (
                             <MarkdownRenderer content={msg.content} />
                           ) : (
-                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{msg.content}</pre>
+                            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+                              {msg.content}
+                            </pre>
                           )}
                         </div>
                       )}
@@ -1468,7 +1604,9 @@ export const ChatInterface: React.FC = () => {
                             {(() => {
                               const total = msg.toolCalls.length;
                               const done = msg.toolCalls.reduce(
-                                (count, call) => count + (toolResults[call.id]?.content ? 1 : 0),
+                                (count, call) =>
+                                  count +
+                                  (toolResults[call.id]?.content ? 1 : 0),
                                 0,
                               );
                               const names = Array.from(
@@ -1478,10 +1616,22 @@ export const ChatInterface: React.FC = () => {
                                     .filter(Boolean),
                                 ),
                               );
-                              const namePart = names.length ? names.join(" / ") : "工具";
-                              const statusPart = total > 0 ? `${done}/${total} 完成` : "等待结果";
+                              const namePart = names.length
+                                ? names.join(" / ")
+                                : "工具";
+                              const statusPart =
+                                total > 0
+                                  ? `${done}/${total} 完成`
+                                  : "等待结果";
                               const summary = `${namePart} · ${statusPart}`;
-                              return <div className="thinking-summary" title={summary}>{summary}</div>;
+                              return (
+                                <div
+                                  className="thinking-summary"
+                                  title={summary}
+                                >
+                                  {summary}
+                                </div>
+                              );
                             })()}
                             <button
                               className="thinking-toggle-btn"
@@ -1492,13 +1642,21 @@ export const ChatInterface: React.FC = () => {
                                 }))
                               }
                               aria-expanded={toolExpanded[msg.id] ?? false}
-                              title={(toolExpanded[msg.id] ?? false) ? "折叠工具调用" : "展开工具调用"}
+                              title={
+                                (toolExpanded[msg.id] ?? false)
+                                  ? "折叠工具调用"
+                                  : "展开工具调用"
+                              }
                             >
                               <ChevronDown
                                 size={14}
                                 className={`thinking-toggle-icon ${(toolExpanded[msg.id] ?? false) ? "" : "collapsed"}`}
                               />
-                              <span>{(toolExpanded[msg.id] ?? false) ? "收起" : "展开"}</span>
+                              <span>
+                                {(toolExpanded[msg.id] ?? false)
+                                  ? "收起"
+                                  : "展开"}
+                              </span>
                             </button>
                           </div>
                           {(toolExpanded[msg.id] ?? false) && (
@@ -1508,14 +1666,27 @@ export const ChatInterface: React.FC = () => {
                                 return (
                                   <div key={call.id} className="tool-call-item">
                                     <div className="tool-call-meta">
-                                      <span className="tool-name">{call.function.name}</span>
-                                      <span className="tool-args">{call.function.arguments}</span>
+                                      <span className="tool-name">
+                                        {call.function.name}
+                                      </span>
+                                      <span className="tool-args">
+                                        {call.function.arguments}
+                                      </span>
                                     </div>
                                     <div className="tool-call-result">
                                       {result?.content ? (
-                                        <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{result.content}</pre>
+                                        <pre
+                                          style={{
+                                            whiteSpace: "pre-wrap",
+                                            margin: 0,
+                                          }}
+                                        >
+                                          {result.content}
+                                        </pre>
                                       ) : (
-                                        <span className="tool-call-muted">等待结果</span>
+                                        <span className="tool-call-muted">
+                                          等待结果
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -1560,7 +1731,10 @@ export const ChatInterface: React.FC = () => {
                       <button
                         className="message-action-btn"
                         onClick={() => {
-                          const allContent = assistantMessages.map(m => m.content).filter(Boolean).join('\n\n');
+                          const allContent = assistantMessages
+                            .map((m) => m.content)
+                            .filter(Boolean)
+                            .join("\n\n");
                           handleCopyMessage(allContent);
                         }}
                         title="复制消息"
@@ -1571,7 +1745,11 @@ export const ChatInterface: React.FC = () => {
                       <button
                         className="message-action-btn"
                         onClick={() =>
-                          finalAssistant && handleEditMessage(finalAssistant.id, finalAssistant.content)
+                          finalAssistant &&
+                          handleEditMessage(
+                            finalAssistant.id,
+                            finalAssistant.content,
+                          )
                         }
                         title="编辑消息"
                         disabled={isLoading || !finalAssistant}
@@ -1644,11 +1822,14 @@ export const ChatInterface: React.FC = () => {
             </option>
             {customModels.trim() && (
               <optgroup label="自定义模型">
-                {customModels.split("\n").filter(line => line.trim()).map((customModel) => (
-                  <option key={customModel} value={customModel.trim()}>
-                    {customModel.trim()}
-                  </option>
-                ))}
+                {customModels
+                  .split("\n")
+                  .filter((line) => line.trim())
+                  .map((customModel) => (
+                    <option key={customModel} value={customModel.trim()}>
+                      {customModel.trim()}
+                    </option>
+                  ))}
               </optgroup>
             )}
           </select>
@@ -1685,7 +1866,7 @@ export const ChatInterface: React.FC = () => {
               <X size={18} />
             </button>
           </div>
-          
+
           <div className="settings-content">
             {/* Agent模式 */}
             <div className="settings-section">
@@ -1712,7 +1893,9 @@ export const ChatInterface: React.FC = () => {
                 />
                 <span>启用 TOON 格式</span>
               </label>
-              <div className="settings-hint">使用紧凑的 TOON 格式编码工具调用结果，减少 token 使用</div>
+              <div className="settings-hint">
+                使用紧凑的 TOON 格式编码工具调用结果，减少 token 使用
+              </div>
             </div>
 
             {/* 渲染Markdown */}
@@ -1726,7 +1909,9 @@ export const ChatInterface: React.FC = () => {
                 />
                 <span>渲染 Markdown</span>
               </label>
-              <div className="settings-hint">关闭后将显示原始文本，方便调试</div>
+              <div className="settings-hint">
+                关闭后将显示原始文本，方便调试
+              </div>
             </div>
 
             {/* 启用思考模式 */}
@@ -1745,8 +1930,17 @@ export const ChatInterface: React.FC = () => {
 
             {/* 系统提示词 */}
             <div className="settings-section">
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "8px" }}>
-                <label className="settings-label" style={{ margin: 0 }}>系统提示词</label>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: "8px",
+                }}
+              >
+                <label className="settings-label" style={{ margin: 0 }}>
+                  系统提示词
+                </label>
                 <button
                   className="settings-button"
                   style={{ padding: "4px 10px", fontSize: "12px" }}
@@ -1763,7 +1957,9 @@ export const ChatInterface: React.FC = () => {
                 placeholder={BASE_SYSTEM_PROMPT}
                 rows={6}
               />
-              <div className="settings-hint">留空使用默认提示词，或点击"加载默认"按钮在默认基础上修改</div>
+              <div className="settings-hint">
+                留空使用默认提示词，或点击"加载默认"按钮在默认基础上修改
+              </div>
             </div>
 
             {/* 温度参数 */}
@@ -1785,9 +1981,7 @@ export const ChatInterface: React.FC = () => {
 
             {/* 最大Tokens */}
             <div className="settings-section">
-              <label className="settings-label">
-                最大 Tokens: {maxTokens}
-              </label>
+              <label className="settings-label">最大 Tokens: {maxTokens}</label>
               <input
                 type="range"
                 min="100"
@@ -1802,8 +1996,17 @@ export const ChatInterface: React.FC = () => {
 
             {/* 最大工具调用深度 */}
             <div className="settings-section">
-              <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px" }}>
-                <label className="settings-label" style={{ margin: 0 }}>最大工具调用轮数</label>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "12px",
+                  marginBottom: "8px",
+                }}
+              >
+                <label className="settings-label" style={{ margin: 0 }}>
+                  最大工具调用轮数
+                </label>
                 <input
                   type="number"
                   min="1"
@@ -1818,7 +2021,9 @@ export const ChatInterface: React.FC = () => {
                   style={{ width: "100px" }}
                 />
               </div>
-              <div className="settings-hint">限制智能体模式下连续调用工具的最大轮数，防止无限循环</div>
+              <div className="settings-hint">
+                限制智能体模式下连续调用工具的最大轮数，防止无限循环
+              </div>
             </div>
 
             {/* API Key */}
@@ -1857,7 +2062,9 @@ export const ChatInterface: React.FC = () => {
                 placeholder="每行输入一个模型名称，例如：&#10;gpt-4-turbo&#10;gpt-3.5-turbo&#10;claude-3-opus"
                 rows={4}
               />
-              <div className="settings-hint">添加后将显示在模型选择下拉框中</div>
+              <div className="settings-hint">
+                添加后将显示在模型选择下拉框中
+              </div>
             </div>
 
             {/* 会话管理 */}
